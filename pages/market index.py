@@ -162,7 +162,7 @@ with st.sidebar:
 st.markdown("""
 <div class="main-header">
     <h1>요정비닐 원자재 시세 & 시장 지표 관제 센터</h1>
-    <p>포장용 합성수지(LDPE/HDPE/LLDPE/PP), 나프타, 유가 및 환율 실시간 모니터링</p>
+    <p>포장용 합성수지(HDPE/LDPE/LLDPE/PP), 나프타, 유가 및 환율 실시간 모니터링</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -192,8 +192,8 @@ def render_metric(col, label, val, prev_val, unit, is_cur=False):
         </div>
         """, unsafe_allow_html=True)
 
-render_metric(col1, "LDPE (저밀도)", latest['LDPE'], prev['LDPE'], "$/MT")
-render_metric(col2, "HDPE (고밀도)", latest['HDPE'], prev['HDPE'], "$/MT")
+render_metric(col1, "HDPE (고밀도)", latest['HDPE'], prev['HDPE'], "$/MT")
+render_metric(col2, "LDPE (저밀도)", latest['LDPE'], prev['LDPE'], "$/MT")
 render_metric(col3, "LLDPE (선형저밀도)", latest['LLDPE'], prev['LLDPE'], "$/MT")
 render_metric(col4, "원/달러 환율", latest['USD_KRW'], prev['USD_KRW'], "원", is_cur=True)
 render_metric(col5, "WTI 유가", latest['WTI'], prev['WTI'], "$/bbl", is_cur=True)
