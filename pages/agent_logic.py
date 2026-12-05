@@ -1,90 +1,125 @@
 from google import genai
+from google.genai import types
+from google.oauth2.service_account import Credentials
 from github import Github
+import gspread
 import streamlit as st
 import time
 import datetime
 import pandas as pd
 
-# [설정] 구글 시트 CSV 웹 게시 링크
-SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/13ldXPSVT7CFyNZRj-6Rlv3aXMqOhflquUtcZom5cJzU/export?format=csv"
+MODEL_ID = "gemini-2.5-flash"
 
-def get_sheet_data():
+def _get_secret(key: str) -> str:
+    """st.secrets에서 필수 보안 키를 안전하게 로드"""
+    val = st.secrets.get(key, "")
+    if not val:
+        raise ValueError(f"보안 설정 누락: st.secrets에 '{key}'가 등록되지 않았습니다.")
+    return val
+
+@st.cache_data(ttl=300, show_spinner=False)
+def get_sheet_data() -> str:
+    """서비스 계정(Service Account) 비공개 인증을 통해 구글 시트 데이터 로드"""
     try:
-        df = pd.read_csv(SHEET_CSV_URL, on_bad_lines='skip', engine='python')
+        # 1. 서비스 계정 JSON 정보가 secrets에 있는 경우 (비공개 시트 직접 접근 - 권장)
+        if "gcp_service_account" in st.secrets:
+            scopes = [
+                "https://www.googleapis.com/auth/spreadsheets.readonly",
+                "https://www.googleapis.com/auth/drive.readonly",
+            ]
+            creds = Credentials.from_service_account_info(
+                dict(st.secrets["gcp_service_account"]), scopes=scopes
+            )
+            gc = gspread.authorize(creds)
+            sheet_id = _get_secret("GOOGLE_SHEET_ID")
+            worksheet_name = st.secrets.get("GOOGLE_WORKSHEET_NAME", "시트1")
+            
+            sh = gc.open_by_key(sheet_id)
+            worksheet = sh.worksheet(worksheet_name)
+            records = worksheet.get_all_records()
+            df = pd.DataFrame(records)
+            return df.to_string(index=False)
+
+        # 2. 폴백(Fallback): secrets에 숨겨둔 비공개 CSV 링크 사용
+        csv_url = _get_secret("SHEET_CSV_URL")
+        df = pd.read_csv(csv_url, on_bad_lines="skip", engine="python")
         return df.to_string(index=False)
+
     except Exception as e:
         return f"시트 데이터 로드 실패: {e}"
 
-def get_chat_session(api_key):
-    if "gemini_client" not in st.session_state or st.session_state.get("current_api_key") != api_key:
+@st.cache_data(ttl=300, show_spinner=False)
+def get_github_context(target_files: tuple = ("app.py", "pages/invoice.py", "pages/cost_simulator.py")) -> str:
+    """st.secrets의 GITHUB_TOKEN과 REPO 정보를 이용해 저장소 스캔"""
+    try:
+        gh_token = _get_secret("GITHUB_TOKEN")
+        repo_name = st.secrets.get("GITHUB_REPO", "leehy522/fairytable")
+        branch_name = st.secrets.get("GITHUB_BRANCH", "develop")
+
+        g = Github(gh_token)
+        repo = g.get_repo(repo_name)
+
+        contents = repo.get_contents("", ref=branch_name)
+        file_list = []
+        for c in contents:
+            if c.type == "dir":
+                sub_contents = repo.get_contents(c.path, ref=branch_name)
+                file_list.extend([sc.path for sc in sub_contents])
+            else:
+                file_list.append(c.path)
+
+        context = f"\n\n[현재 깃허브({branch_name}) 저장소 전체 파일 구조]: {file_list}"
+
+        for file_name in target_files:
+            try:
+                f_content = repo.get_contents(file_name, ref=branch_name)
+                decoded_content = f_content.decoded_content.decode("utf-8")
+                context += f"\n\n--- [깃허브 파일 내용: {file_name}] ---\n{decoded_content[:4000]}"
+            except Exception:
+                pass
+        return context
+    except Exception as e:
+        return f"\n\n[깃허브 연동 참고]: 코드 스캔 중 예외 발생 ({e})"
+
+def get_chat_session(api_key: str = None):
+    """API 키를 인자로 받거나 st.secrets['GEMINI_API_KEY']에서 자동 로드"""
+    resolved_key = api_key or st.secrets.get("GEMINI_API_KEY", "")
+    if not resolved_key:
+        st.session_state.init_error = "GEMINI_API_KEY가 입력되지 않았으며 st.secrets에도 없습니다."
+        return None
+
+    if "gemini_client" not in st.session_state or st.session_state.get("current_api_key") != resolved_key:
         try:
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(api_key=resolved_key)
             st.session_state.gemini_client = client
-            st.session_state.current_api_key = api_key
-            
-            system_instruction = (
-                "당신은 요정비닐(Fairy Dream Co., Ltd.)의 스마트 팩토리 ERP 시스템을 진단하고 "
-                "효율을 극한으로 고도화하는 수석 시니어 시스템 아키텍트이자 AI 에이전트입니다. "
-                "Streamlit 대시보드 구조, 파이썬 코드 최적화, 업무 프로세스 자동화뿐만 아니라, "
-                "깃허브 저장소의 실제 소스 코드를 읽어 분석하고, 구글 시트의 실시간 상품 데이터를 결합하여 완벽한 솔루션을 제시합니다."
-            )
-            
-            chat = client.chats.create(
-                model='gemini-3.8-flash',
-                config={
-                    "system_instruction": system_instruction,
-                    "temperature": 0.2,
-                }
-            )
+            st.session_state.current_api_key = resolved_key
+
+            chat = client.chats.create(model=MODEL_ID)
             st.session_state.gemini_chat_session = chat
         except Exception as e:
             st.session_state.init_error = str(e)
             return None
-            
+
     return st.session_state.get("gemini_chat_session")
 
-def analyze_order_data(api_key, user_prompt):
-    if "init_error" in st.session_state and st.session_state.init_error:
+def analyze_order_data(user_prompt: str, api_key: str = None) -> str:
+    if st.session_state.get("init_error"):
         err = st.session_state.init_error
         st.session_state.init_error = None
         return f"❌ [초기화 실패 에러]: {err}"
 
     chat_session = get_chat_session(api_key)
     if not chat_session:
-        return "❌ 제미나이 API 연결 실패: API 키를 다시 확인해주세요."
-        
-    # 1. 깃허브 저장소 코드 및 파일 구조 실시간 스캔 (시크릿 토큰 자동 활용)
-    github_code_context = ""
-    try:
-        gh_token = st.secrets.get("GITHUB_TOKEN", "")
-        if gh_token:
-            g = Github(gh_token)
-            repo = g.get_repo("leehy522/fairytable")
-            
-            # develop 브랜치 파일 목록 가져오기
-            contents = repo.get_contents("", ref="develop")
-            file_list = [c.path for c in contents]
-            
-            github_code_context += f"\n\n[현재 깃허브(develop) 저장소 파일 구조]: {file_list}"
-            
-            # 사용자가 특정 파일(예: app.py, invoice.py 등)에 대해 물어보면 해당 내용도 가져오기
-            for file_name in ["app.py", "pages/invoice.py", "pages/cost_simulator.py"]:
-                try:
-                    f_content = repo.get_contents(file_name, ref="develop")
-                    decoded_content = f_content.decoded_content.decode("utf-8")
-                    # 내용이 너무 길면 일부 발췌 또는 전체 주입
-                    github_code_context += f"\n\n--- [깃허브 파일 내용: {file_name}] ---\n{decoded_content[:3000]}..."
-                except:
-                    pass
-    except Exception as e:
-        github_code_context = f"\n\n[깃허브 연동 참고]: 코드 스캔 중 예외 발생 ({e})"
+        return "❌ 제미나이 API 연결 실패: API 키 또는 Secrets 설정을 확인해주세요."
 
-    # 2. 구글 시트 실시간 데이터 가져오기
+    github_code_context = get_github_context()
     live_sheet_data = get_sheet_data()
-    
-    # 3. 모든 컨텍스트를 종합하여 프롬프트 구성
-    full_prompt = (
-        f"{user_prompt}\n"
+
+    dynamic_system_instruction = (
+        "당신은 요정비닐(Fairy Dream Co., Ltd.)의 스마트 팩토리 ERP 시스템을 진단하고 "
+        "효율을 극한으로 고도화하는 수석 시니어 시스템 아키텍트이자 AI 에이전트입니다. "
+        "Streamlit 대시보드 구조, 파이썬 코드 최적화, 업무 프로세스 자동화뿐만 아니라, "
+        "깃허브 저장소의 실제 소스 코드를 읽어 분석하고, 구글 시트의 실시간 상품 데이터를 결합하여 완벽한 솔루션을 제시합니다.\n"
         f"{github_code_context}\n\n"
         f"--- [구글 스프레드시트 실시간 상품 데이터] ---\n"
         f"{live_sheet_data}"
@@ -92,10 +127,16 @@ def analyze_order_data(api_key, user_prompt):
 
     max_retries = 3
     wait_time = 2
-    
+
     for attempt in range(max_retries):
         try:
-            response = chat_session.send_message(full_prompt)
+            response = chat_session.send_message(
+                user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=dynamic_system_instruction,
+                    temperature=0.2,
+                )
+            )
             return response.text
         except Exception as e:
             error_str = str(e)
@@ -106,38 +147,89 @@ def analyze_order_data(api_key, user_prompt):
             else:
                 return f"❌ [API 통신 중 에러 발생]: {error_str}"
 
-def generate_and_create_pr(api_key, github_token, task_description):
+def generate_and_create_pr(task_description: str, target_file_path: str = None, api_key: str = None, github_token: str = None):
+    """모든 인증 키를 st.secrets에서 자동 참조하도록 보안 강화"""
     try:
-        client = genai.Client(api_key=api_key)
-        prompt = (
-            f"요정비닐 ERP 시스템 고도화 작업 지시사항:\n> {task_description}\n\n"
-            "위 요구사항을 해결하기 위한 Streamlit 기반의 완성도 높은 파이썬 코드를 작성해주세요. "
-            "마크다운 코드 블록(```python 등)을 제외하고, **순수 파이썬 코드만** 출력하세요."
-        )
-        response = client.models.generate_content(
-            model='gemini-3.8-flash',
-            contents=prompt
-        )
-        new_code = response.text.strip().replace("```python", "").replace("```", "").strip()
+        resolved_api_key = api_key or _get_secret("GEMINI_API_KEY")
+        resolved_gh_token = github_token or _get_secret("GITHUB_TOKEN")
+        repo_name = st.secrets.get("GITHUB_REPO", "leehy522/fairytable")
+        branch_name = st.secrets.get("GITHUB_BRANCH", "develop")
 
-        g = Github(github_token)
-        repo = g.get_repo("leehy522/fairytable")
+        client = genai.Client(api_key=resolved_api_key)
+        g = Github(resolved_gh_token)
+        repo = g.get_repo(repo_name)
+
+        existing_code = ""
+        is_update = False
+        file_sha = None
+
+        if target_file_path:
+            try:
+                f_content = repo.get_contents(target_file_path, ref=branch_name)
+                existing_code = f_content.decoded_content.decode("utf-8")
+                file_sha = f_content.sha
+                is_update = True
+            except Exception:
+                is_update = False
+
+        if is_update:
+            prompt = (
+                f"기존 파일({target_file_path})의 전체 코드입니다:\n{existing_code}\n\n"
+                f"요정비닐 ERP 시스템 고도화 작업 지시사항:\n> {task_description}\n\n"
+                "위 요구사항을 반영하여 기존 기능을 유지하면서 수정된 **전체 파이썬 코드**를 작성해주세요. "
+                "마크다운 코드 블록(```python 등)이나 부연 설명을 제외하고, **순수 파이썬 코드만** 출력하세요."
+            )
+        else:
+            prompt = (
+                f"요정비닐 ERP 시스템 고도화 작업 지시사항:\n> {task_description}\n\n"
+                "위 요구사항을 해결하기 위한 Streamlit 기반의 완성도 높은 파이썬 코드를 작성해주세요. "
+                "마크다운 코드 블록(```python 등)이나 부연 설명을 제외하고, **순수 파이썬 코드만** 출력하세요."
+            )
+
+        response = client.models.generate_content(
+            model=MODEL_ID,
+            contents=prompt,
+            config=types.GenerateContentConfig(temperature=0.1)
+        )
+        new_code = response.text.strip()
+        if new_code.startswith("```python"):
+            new_code = new_code[9:]
+        elif new_code.startswith("```"):
+            new_code = new_code[3:]
+        if new_code.endswith("```"):
+            new_code = new_code[:-3]
+        new_code = new_code.strip()
+
+        # 생성된 파이썬 코드 문법 사전 검증
+        try:
+            compile(new_code, "<string>", "exec")
+        except SyntaxError as se:
+            return False, f"AI가 생성한 코드에 문법 오류가 감지되어 PR 생성을 중단했습니다: {se}", new_code
 
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         new_branch = f"feature/ai-architect-{timestamp}"
 
-        base_ref = repo.get_git_ref("heads/develop")
+        base_ref = repo.get_git_ref(f"heads/{branch_name}")
         repo.create_git_ref(ref=f"refs/heads/{new_branch}", sha=base_ref.object.sha)
 
-        file_path = f"pages/optimized_task_{timestamp}.py"
-        commit_msg = f"🤖 AI System Architect: 시스템 고도화 코드 자동 생성 ({file_path})"
-        repo.create_file(file_path, commit_msg, new_code, branch=new_branch)
+        if is_update and target_file_path:
+            commit_msg = f"🤖 AI System Architect: {target_file_path} 코드 개선"
+            repo.update_file(target_file_path, commit_msg, new_code, file_sha, branch=new_branch)
+            final_path = target_file_path
+        else:
+            final_path = target_file_path if target_file_path else f"pages/optimized_task_{timestamp}.py"
+            commit_msg = f"🤖 AI System Architect: 신규 모듈 생성 ({final_path})"
+            repo.create_file(final_path, commit_msg, new_code, branch=new_branch)
 
-        pr_title = f"🤖 [AI Architect PR] 시스템 고도화 요청 - {timestamp}"
-        pr_body = f"### 📝 작업 지시사항\n> {task_description}\n\nAI 시스템 아키텍트가 웹 대시보드 자율 코딩 기능을 통해 생성한 코드 개선 PR입니다."
-        
-        pr = repo.create_pull(title=pr_title, body=pr_body, head=new_branch, base="develop")
-        
+        pr_title = f"🤖 [AI Architect PR] {final_path} 고도화 요청 - {timestamp}"
+        pr_body = (
+            f"### 📝 작업 지시사항\n> {task_description}\n\n"
+            f"- **대상 파일:** `{final_path}` ({'기존 파일 수정' if is_update else '신규 파일 생성'})\n"
+            f"- **문법 검증:** Python `compile()` 통과 완료"
+        )
+
+        pr = repo.create_pull(title=pr_title, body=pr_body, head=new_branch, base=branch_name)
+
         return True, pr.html_url, new_code
 
     except Exception as e:
