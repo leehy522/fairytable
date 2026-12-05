@@ -217,8 +217,8 @@ with tab1:
         row_heights=[0.6, 0.4]
     )
 
-    fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['LDPE'], name='LDPE', line=dict(color='#2563eb', width=2.5)), row=1, col=1)
     fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['HDPE'], name='HDPE', line=dict(color='#059669', width=2)), row=1, col=1)
+    fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['LDPE'], name='LDPE', line=dict(color='#2563eb', width=2.5)), row=1, col=1)
     fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['LLDPE'], name='LLDPE', line=dict(color='#d97706', width=2)), row=1, col=1)
     fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['PP'], name='PP', line=dict(color='#8b5cf6', width=2)), row=1, col=1)
 
