@@ -218,9 +218,9 @@ with tab1:
     )
 
     fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['HDPE'], name="<span style='color:#059669'>HDPE</span>", line=dict(color='#059669', width=2)), row=1, col=1)
-    fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['LDPE'], name='LDPE', line=dict(color='#2563eb', width=2.5)), row=1, col=1)
-    fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['LLDPE'], name='LLDPE', line=dict(color='#d97706', width=2)), row=1, col=1)
-    fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['PP'], name='PP', line=dict(color='#8b5cf6', width=2)), row=1, col=1)
+    fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['LDPE'], name="<span style='color:#2563eb'>LDPE</span>", line=dict(color='#2563eb', width=2.5)), row=1, col=1)
+    fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['LLDPE'], name="<span style='color:#d97706'>LLDPE</span>", line=dict(color='#d97706', width=2)), row=1, col=1)
+    fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['PP'], name="<span style='color:#8b5cf6'>PP</span>", line=dict(color='#8b5cf6', width=2)), row=1, col=1)
 
     fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['WTI'], name='WTI 유가($)', line=dict(color='#dc2626', dash='dot')), row=2, col=1)
     
