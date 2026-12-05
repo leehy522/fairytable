@@ -245,7 +245,7 @@ with tab2:
 
     with sim_col1:
         st.markdown("##### 가공 조건 입력")
-        target_resin = st.selectbox("적용 수지 선택", ["LDPE", "HDPE", "LLDPE", "PP"])
+        target_resin = st.selectbox("적용 수지 선택", ["HDPE", "LDPE", "LLDPE", "PP"])
         current_resin_price = latest[target_resin]
         
         loss_rate = st.slider("가공 로스율(%)", min_value=1.0, max_value=8.0, value=3.0, step=0.1)
