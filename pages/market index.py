@@ -222,7 +222,7 @@ with tab1:
     fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['LLDPE'], name="<span style='color:#d97706'>LLDPE</span>", line=dict(color='#d97706', width=2)), row=1, col=1)
     fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['PP'], name="<span style='color:#8b5cf6'>PP</span>", line=dict(color='#8b5cf6', width=2)), row=1, col=1)
 
-    fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['WTI'], name='WTI 유가($)', line=dict(color='#dc2626', dash='dot')), row=2, col=1)
+    fig.add_trace(go.Scatter(x=filtered_df['Date'], y=filtered_df['WTI'], name="<span style='color:#dc2626'>WTI 유가($)</span>", line=dict(color='#dc2626', dash='dot')), row=2, col=1)
     
     fig.update_layout(
         height=580,
