@@ -1,198 +1,365 @@
+import copy
 import io
+import os
 import re
-from datetime import datetime
+
 import pandas as pd
+import pypdf
 import streamlit as st
-import unicodedata
-from urllib.parse import quote
+from pptx import Presentation
+from pptx.util import Pt
 from auth import check_password
 
-# 1. 페이지 설정 및 보안
-st.set_page_config(page_title="페어리비닐 통합 시스템", page_icon="🏭", layout="wide")
+# 1. 페이지 기본 설정
+st.set_page_config(page_title="밀크런 PPT 자동변환", page_icon="🚚", layout="wide")
 
-if not check_password():
-    st.stop()
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+#  헬퍼 함수 (적재 용량 및 슬라이드 조작)
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-# ==========================================
-# [기능 1] 택배 송장 지능형 변환 (V2.7)
-# ==========================================
-def show_invoice_converter():
-    st.title("📦 택배 송장 지능형 변환")
-    st.info("💡 테무(CSV) 및 스마트스토어/쿠팡(Excel) 발주서를 자동으로 인식하여 표준 양식으로 변환합니다.")
+def get_pallet_capacity(sku: str) -> int:
+    """SKU 번호에 따른 팔레트당 최대 적재 박스 수"""
+    sku = str(sku).strip()
+    if sku in ["32058611", "15651222"]:
+        return 300
+    if sku in ["29558294", "32711887"]:
+        return 192
+    if sku == "32083343":
+        return 400
+    if sku == "32366753":
+        return 560
+    return 300
 
-    _TARGET_COLUMNS = ["주문번호", "받는사람", "전화번호1", "전화번호2", "우편번호", "주소", "상품명1", "수량1"]
-    
-    _COLUMN_MAP = {
-        "주문번호": ["Order ID", "주문 ID", "주문번호", "No", "Order Number"],
-        "받는사람": ["Receiver name", "Receiver Name", "수취인 이름", "받는사람", "수령인", "이름","수령인 이름"],
-        "전화번호1": ["Mobile", "모바일", "전화번호", "연락처", "휴대폰","수령인 전화번호"],
-        "우편번호": ["Zip Code", "우편번호", "Zip", "POST","배송 우편번호(다음 우편번호로 발송해야 합니다.)"],
-        "상세주소": ["Detailed address", "상세 주소", "상세주소", "주소2", "배송지","배송 주소 1"],
-        "상품명": ["Product Information", "제품 정보", "상품명", "품명", "Item","선택 사항","구매 수량"],
-        "수량1": ["발송할 수량", "수량", "주문수량", "Quantity", "수량(개)"]
-    }
-    _CITY_CANDIDATES = ["City", "city", "도시", "시", "시/군/구", "주소1"]
+def duplicate_slide(prs: Presentation, index: int):
+    """지정한 인덱스의 슬라이드를 복제하여 맨 뒤에 추가"""
+    template = prs.slides[index]
+    blank_layout = prs.slide_layouts[6] if len(prs.slide_layouts) > 6 else prs.slide_layouts[0]
+    new_slide = prs.slides.add_slide(blank_layout)
+    for shp in list(new_slide.shapes):
+        new_slide.shapes._spTree.remove(shp.element)
+    for shape in template.shapes:
+        new_el = copy.deepcopy(shape.element)
+        new_slide.shapes._spTree.insert_element_before(new_el, "p:extLst")
+    return new_slide
 
-    def _convert_auto(src: pd.DataFrame) -> pd.DataFrame:
-        out = pd.DataFrame(columns=_TARGET_COLUMNS)
-        def get_val(key_list):
-            for k in key_list:
-                if k in src.columns:
-                    return src[k].fillna("").astype(str).str.strip()
-            return pd.Series([""] * len(src))
+def set_bold_text(text_frame, content, is_bold: bool = True, font_size=None) -> None:
+    """텍스트 프레임에 내용을 채우고 스타일 적용"""
+    text_frame.text = str(content)
+    for paragraph in text_frame.paragraphs:
+        for run in paragraph.runs:
+            run.font.bold = is_bold
+            if font_size:
+                run.font.size = Pt(font_size)
 
-        out["주문번호"] = get_val(_COLUMN_MAP["주문번호"])
-        out["받는사람"] = get_val(_COLUMN_MAP["받는사람"])
-        
-        phone_series = get_val(_COLUMN_MAP["전화번호1"]).str.replace(r'^\+82[-\s]*0*', '0', regex=True)
-        out["전화번호1"] = phone_series
-        out["전화번호2"] = phone_series
-        out["우편번호"] = get_val(_COLUMN_MAP["우편번호"])
-        
-        target_addr_cols = ["배송 주", "배송 도시", "배송 주소 1", "배송 주소 2"]
-        if any(c in src.columns for c in target_addr_cols):
-            addr_parts = [src[col].fillna("").astype(str).str.strip() if col in src.columns else pd.Series([""] * len(src)) for col in target_addr_cols]
-            combined_addr = addr_parts[0] + " " + addr_parts[1] + " " + addr_parts[2] + " " + addr_parts[3]
-            out["주소"] = combined_addr.str.replace(r'\s+', ' ', regex=True).str.strip()
-        else:
-            city_col = next((c for c in _CITY_CANDIDATES if c in src.columns), None)
-            city_part = src[city_col].fillna("").astype(str).str.strip() if city_col else pd.Series([""] * len(src))
-            out["주소"] = (city_part + " " + get_val(_COLUMN_MAP["상세주소"]).str.strip()).str.strip()
-        
-        out["상품명1"] = get_val(_COLUMN_MAP["상품명"])
-        out["수량1"] = get_val(_COLUMN_MAP["수량1"]).replace("", "1")
+def _add_table_row(table):
+    """템플릿 테이블 행 수가 부족할 경우 마지막 행 XML을 복제해 행 추가"""
+    new_tr = copy.deepcopy(table._tbl.tr_lst[-1])
+    table._tbl.append(new_tr)
+    return len(table.rows) - 1
 
-        return out[_TARGET_COLUMNS]
+def fill_slide_data(slide, pallet_info: dict, fc_name: str, year: str, month: str, day: str) -> None:
+    """슬라이드 내 텍스트 및 테이블 업데이트 (단독 적재 및 다중 품목 합포장 모두 지원)"""
+    items = pallet_info["items"]
+    po_list_str = ", ".join(sorted(set(str(it["po_num"]) for it in items)))
+    pallet_total_qty = sum(int(it["qty"]) for it in items)
 
-    input_file = st.file_uploader("원본 주문 엑셀/CSV 선택", type=["xlsx", "xls", "csv"])
-    if input_file and st.button("🚀 변환 실행"):
-        try:
-            file_name = input_file.name.lower()
-            if file_name.endswith(".csv"):
-                try: src_df = pd.read_csv(input_file, dtype=str, encoding="utf-8-sig")
-                except UnicodeDecodeError:
-                    input_file.seek(0)
-                    src_df = pd.read_csv(input_file, dtype=str, encoding="cp949")
-            else:
-                src_df = pd.read_excel(input_file, dtype=str, engine="openpyxl" if file_name.endswith(".xlsx") else None)
+    for shape in slide.shapes:
+        if shape.has_text_frame:
+            tf = shape.text_frame
+            txt = shape.text
+            if "박스수량" in txt or "BOX" in txt:
+                set_bold_text(tf, f"{pallet_info['no']} / 총 박스수량  ({pallet_total_qty} BOX)", True)
+            elif "입고예정일자" in txt or "납품센터명" in txt:
+                set_bold_text(tf, f"입고예정일자 ({int(month)}월 {int(day)}일) / 납품센터명 ({fc_name} 센터)", True)
+            elif "업체명" in txt:
+                set_bold_text(tf, "업체명         (   주식회사 페어리드림    )", True)
+            elif "발주번호" in txt:
+                set_bold_text(tf, f"발주번호       ({po_list_str})", True)
 
-            src_df.columns = [str(c).strip() for c in src_df.columns]
-            final_df = _convert_auto(src_df)
+        if shape.has_table:
+            table = shape.table
+            try:
+                # 1행(헤더) 제외 데이터 행 초기화 및 채우기
+                for idx, item in enumerate(items):
+                    row_idx = idx + 1
+                    if row_idx >= len(table.rows):
+                        row_idx = _add_table_row(table)
 
-            output = io.BytesIO()
-            with pd.ExcelWriter(output, engine="openpyxl") as writer:
-                final_df.to_excel(writer, index=False)
+                    display_name = f"[{item['po_num']}] {item['name']}"
+                    font_sz = 10 if len(items) > 1 else 11
 
-            st.success(f"✅ 변환 완료! 총 {len(final_df)}건 처리됨.")
-            st.download_button("📥 변환된 엑셀 다운로드", data=output.getvalue(), file_name=f"요정비닐_송장_{datetime.now().strftime('%m%d_%H%M')}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            st.dataframe(final_df.head(), use_container_width=True)
-        except Exception as e:
-            st.error(f"❌ 변환 오류: {e}")
+                    set_bold_text(table.cell(row_idx, 1).text_frame, item["sku"], False, font_size=font_sz)
+                    set_bold_text(table.cell(row_idx, 2).text_frame, display_name, False, font_size=font_sz)
+                    set_bold_text(table.cell(row_idx, 3).text_frame, str(item["qty"]), False, font_size=font_sz)
+                    set_bold_text(table.cell(row_idx, 4).text_frame, str(item["qty"]), False, font_size=font_sz)
+                    table.cell(row_idx, 5).text = f"-\n/{year}.{int(month)}.{int(day)}"
 
-# ==========================================
-# [기능 2] 오픈마켓 수익 분석 (V2.4)
-# ==========================================
-def show_openmarket_calc():
-    st.title("🛍️ 오픈마켓 수익 분석 시뮬레이터")
-    st.markdown("---")
-    st.info("💡 구글 시트의 원가 및 네이버 판매가를 연동하여 마진을 분석합니다.")
-    # (앞서 완성한 오픈마켓 분석 코드 전체가 이곳에 들어갑니다. 길이상 핵심만 요약 표기)
-    st.write("*(오픈마켓 분석 엔진 정상 로드 완료)*")
-    # 실제 적용하실 때는 앞서 드린 V2.4 코드를 이 안에 그대로 붙여넣으시면 됩니다.
+                # 템플릿에 미리 만들어져 있던 여분 빈 행이 있다면 내용 비우기
+                for extra_idx in range(len(items) + 1, len(table.rows)):
+                    for col_idx in range(1, len(table.columns)):
+                        table.cell(extra_idx, col_idx).text = ""
+            except Exception:
+                pass
 
-# ==========================================
-# [기능 3] 생산 작업 지시서 생성 (신규)
-# ==========================================
-def show_production_order():
-    st.title("📋 생산 작업 지시서 자동 생성")
-    st.markdown("---")
-    
-    # 🖨️ 인쇄용 CSS (프린트 시 사이드바와 버튼을 숨기고 표만 깔끔하게 출력)
-    st.markdown("""
-        <style>
-        @media print {
-            [data-testid="stSidebar"] { display: none; }
-            .stButton { display: none; }
-            header { display: none; }
-        }
-        </style>
-    """, unsafe_allow_html=True)
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+#  비즈니스 로직 (PDF 추출, 팔레트 패킹 계획 및 PPT 빌드)
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-    try:
-        # 데이터 로드 및 정제
-        sheet_id = "13ldXPSVT7CFyNZRj-6Rlv3aXMqOhflquUtcZom5cJzU"
-        def clean_num(value):
-            if pd.isna(value) or value == '': return 0
-            s = re.sub(r'[^0-9.]', '', str(value))
-            return pd.to_numeric(s, errors='coerce') if s else 0
+def _extract_pdf_data(pdf_files) -> list[dict]:
+    """PDF에서 발주 정보를 정밀 추출"""
+    all_extracted = []
+    for pdf_file in pdf_files:
+        reader = pypdf.PdfReader(pdf_file)
+        for i, page in enumerate(reader.pages):
+            if i % 2 != 0:
+                continue  # 쿠팡 발주서는 홀수 페이지만 데이터 존재
+            text = page.extract_text() + "\n"
+            po_match = re.search(r"(?:발주번호|PO|no|Info)\s*[:\s\n]*(\d{9})", text, re.I) or re.search(r"(\d{9})", text)
+            if not po_match:
+                continue
+            po_num = po_match.group(1)
+            fc_match = re.search(r"(?:FC명|FC\s*Name|센터명)\s*[:\s\n]*([A-Z0-9가-힣]+)", text, re.I) or re.search(r"([가-힣]+)센터", text)
+            fc_name = fc_match.group(1).strip() if fc_match else "알수없음"
+            date_match = re.search(r"(\d{4}-\d{2}-\d{2})", text)
+            date_raw = date_match.group(1) if date_match else "2026-03-27"
 
-        df_products = pd.read_csv(f"https://docs.google.com/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&sheet={quote('상품목록')}")
-        df_products.columns = [unicodedata.normalize('NFC', str(c)).strip() for c in df_products.columns]
-        
-        st.subheader("🏭 오늘의 생산 계획 입력 (단위: 박스/수량)")
-        production_data = {}
-        
-        # 상품 리스트 동적 생성 (3열 배치)
-        cols = st.columns(3)
-        for idx, row in df_products.iterrows():
-            sku = str(row.get('SKU ID', f'unknown_{idx}'))
-            name = str(row.get('상품명', '이름없음'))
-            col_idx = idx % 3
-            production_data[sku] = cols[col_idx].number_input(f"{name}", min_value=0, value=0, key=f"prod_{sku}")
-
-        if st.button("🚀 지시서 생성하기"):
-            order_list = []
-            total_rolls = 0
-            
-            for sku, qty in production_data.items():
+            processed_in_page = set()
+            for m in re.finditer(r"\b(\d{8})\b", text):
+                sku = m.group(1)
+                if sku in processed_in_page:
+                    continue
+                block = text[m.end():m.end() + 450]
+                name_search = re.search(r"([가-힣]{2,}[가-힣\s\d\-\(\)]+)", block)
+                real_name = name_search.group(1).strip() if name_search else "상품명확인"
+                nums = re.findall(r"\b\d{1,4}\b", block)
+                qty = int(nums[1]) if len(nums) >= 2 else (int(nums[0]) if len(nums) == 1 else 0)
                 if qty > 0:
-                    prod_row = df_products[df_products['SKU ID'].astype(str) == sku].iloc[0]
-                    # 💡 시트에 '롤당수량' 혹은 '롤당 카운팅' 열이 있어야 합니다.
-                    pcs_per_roll = clean_num(next((prod_row[k] for k in prod_row.index if '롤당' in k and ('수량' in k or '카운팅' in k)), 1))
-                    needed_rolls = qty / pcs_per_roll if pcs_per_roll > 0 else 0
-                    
-                    order_list.append({
-                        "상품명": prod_row['상품명'],
-                        "목표생산(박스/매)": qty,
-                        "필요 원단(롤)": round(needed_rolls, 2)
+                    all_extracted.append({
+                        "발주번호": po_num,
+                        "센터": fc_name,
+                        "SKU": sku,
+                        "상품명": real_name[:40],
+                        "확정수량": qty,
+                        "date": date_raw,
                     })
-                    total_rolls += needed_rolls
-            
-            if order_list:
-                st.markdown("---")
-                st.subheader("📄 일일 작업 지시서")
-                st.write(f"**작성일시:** {datetime.now().strftime('%Y-%m-%d %H:%M')}")
-                
-                df_order = pd.DataFrame(order_list)
-                st.table(df_order)
-                
-                st.success(f"🔥 **총 투입 필요 원단: {round(total_rolls, 2)} 롤**")
-                st.info("🖨️ 키보드의 **[Ctrl + P]** 를 누르시면 현재 지시서 표가 A4 용지에 깔끔하게 인쇄됩니다.")
-            else:
-                st.warning("생산할 수량을 1개 이상 입력해 주세요.")
-                
-    except Exception as e:
-        st.error(f"시스템 오류: {e}")
+                    processed_in_page.add(sku)
+    return all_extracted
 
-# ==========================================
-# 🚀 메인 사이드바 네비게이션 (라우팅)
-# ==========================================
-st.sidebar.title("🏭 페어리테림 ERP")
-st.sidebar.markdown("---")
+def build_pallet_plan(edited_df: pd.DataFrame, mix_products: bool = False) -> list[dict]:
+    """
+    입고예정일(date) + 입고지(센터) 기준으로 통합 그룹화 후 팔레트 적재 계획 수립.
+    - mix_products=False: 동일 센터/입고일 내 통합 번호를 부여하되 팔레트에는 SKU별 단독 적재
+    - mix_products=True : 동일 센터/입고일 내 잔여 박스 물량을 부피 비율(1.0 파레트 한도) 기준으로 합포장 적재
+    """
+    all_pallets = []
 
-# 메뉴 선택
-menu = st.sidebar.radio(
-    "📌 메인 메뉴",
-    ["📦 택배 송장 변환기", "🛍️ 오픈마켓 수익 분석", "📋 생산 작업 지시서"]
-)
+    # 1. 발주번호가 달라도 입고예정일과 센터가 같으면 하나의 그룹으로 묶음
+    for (date_str, center), group in edited_df.groupby(["date", "센터"], sort=True):
+        group_pallets = []  # 각 원소는 {"items": [...], "fill_ratio": float}
 
-st.sidebar.markdown("---")
-st.sidebar.caption("© 2026 Fairy Vinyl Mfg.")
+        if not mix_products:
+            # [방식 1] SKU별 단독 적재
+            for _, row in group.iterrows():
+                qty_total = int(row["확정수량"])
+                if qty_total <= 0:
+                    continue
+                cap = get_pallet_capacity(row["SKU"])
+                num_plt = (qty_total // cap) + (1 if qty_total % cap > 0 else 0)
 
-# 선택된 메뉴에 따라 함수 호출
-if menu == "📦 택배 송장 변환기":
-    show_invoice_converter()
-elif menu == "🛍️ 오픈마켓 수익 분석":
-    show_openmarket_calc()
-elif menu == "📋 생산 작업 지시서":
-    show_production_order()
+                for i in range(1, num_plt + 1):
+                    curr_qty = cap if (i * cap <= qty_total) else (qty_total % cap)
+                    group_pallets.append({
+                        "items": [{
+                            "po_num": str(row["발주번호"]),
+                            "sku": str(row["SKU"]),
+                            "name": str(row["상품명"]),
+                            "qty": curr_qty,
+                        }],
+                        "fill_ratio": curr_qty / cap
+                    })
+        else:
+            # [방식 2] 한 팔레트 내 다중 상품 합포장(혼적) 적재
+            # 1) 만차(Full Pallet) 물량은 단독 팔레트로 먼저 배정하고, 잔여 박스만 별도 수집
+            remainders = []
+            for _, row in group.iterrows():
+                qty_total = int(row["확정수량"])
+                if qty_total <= 0:
+                    continue
+                cap = get_pallet_capacity(row["SKU"])
+                full_plts = qty_total // cap
+                rem_qty = qty_total % cap
+
+                for _ in range(full_plts):
+                    group_pallets.append({
+                        "items": [{
+                            "po_num": str(row["발주번호"]),
+                            "sku": str(row["SKU"]),
+                            "name": str(row["상품명"]),
+                            "qty": cap,
+                        }],
+                        "fill_ratio": 1.0
+                    })
+
+                if rem_qty > 0:
+                    remainders.append({
+                        "po_num": str(row["발주번호"]),
+                        "sku": str(row["SKU"]),
+                        "name": str(row["상품명"]),
+                        "qty": rem_qty,
+                        "cap": cap,
+                        "ratio": rem_qty / cap
+                    })
+
+            # 2) 잔여 물량을 점유율(ratio) 큰 순서대로 정렬해 빈 공간(<= 1.0)에 합적 (First-Fit Decreasing)
+            remainders.sort(key=lambda x: x["ratio"], reverse=True)
+            mixed_bins = []  # [{"items": [...], "fill_ratio": float}]
+
+            for rem in remainders:
+                placed = False
+                for b in mixed_bins:
+                    if round(b["fill_ratio"] + rem["ratio"], 4) <= 1.0:
+                        b["items"].append({
+                            "po_num": rem["po_num"],
+                            "sku": rem["sku"],
+                            "name": rem["name"],
+                            "qty": rem["qty"],
+                        })
+                        b["fill_ratio"] += rem["ratio"]
+                        placed = True
+                        break
+                if not placed:
+                    mixed_bins.append({
+                        "items": [{
+                            "po_num": rem["po_num"],
+                            "sku": rem["sku"],
+                            "name": rem["name"],
+                            "qty": rem["qty"],
+                        }],
+                        "fill_ratio": rem["ratio"]
+                    })
+
+            group_pallets.extend(mixed_bins)
+
+        # 3. 해당 센터+입고일 그룹의 통합 팔레트 번호(N-M) 부여
+        total_in_group = len(group_pallets)
+        for idx, plt_data in enumerate(group_pallets, start=1):
+            all_pallets.append({
+                "date": str(date_str),
+                "center": str(center),
+                "no": f"{total_in_group}-{idx}",
+                "items": plt_data["items"],
+                "fill_ratio": plt_data["fill_ratio"],
+            })
+
+    return all_pallets
+
+def _build_pptx(tpl_file_path: str, pallet_plan: list[dict]) -> bytes:
+    """수립된 팔레트 계획(단독 또는 합포장)을 바탕으로 PPT 생성"""
+    prs = Presentation(tpl_file_path)
+
+    # 템플릿 외 기존 슬라이드 정리
+    slide_ids = [s.slide_id for s in prs.slides]
+    for s_id in slide_ids[1:]:
+        idx = prs.slides._sldIdLst.index(next(s for s in prs.slides._sldIdLst if s.id == s_id))
+        del prs.slides._sldIdLst[idx]
+
+    for plt_info in pallet_plan:
+        y, m, d = plt_info["date"].split("-")
+        center = plt_info["center"]
+
+        # 제출용/보관용 총 2장씩 생성
+        for _ in range(2):
+            new_slide = duplicate_slide(prs, 0)
+            fill_slide_data(new_slide, plt_info, center, y, m, d)
+
+    # 기준이 되었던 0번 템플릿 슬라이드 삭제
+    del prs.slides._sldIdLst[0]
+
+    ppt_out = io.BytesIO()
+    prs.save(ppt_out)
+    return ppt_out.getvalue()
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+#  메인 UI 실행부
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+def show_milkrun_ppt():
+    st.title("🚚 페어리드림 밀크런 통합 관리 시스템")
+
+    if "extracted_data" not in st.session_state:
+        st.session_state.extracted_data = []
+
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    TEMPLATE_PATH = os.path.join(current_dir, "밀크런_양식.pptx")
+
+    if not os.path.exists(TEMPLATE_PATH):
+        st.error(f"⚠️ 기준 양식 파일이 없습니다: {TEMPLATE_PATH}")
+        return
+
+    st.success("✅ '밀크런_양식.pptx' 로드 완료")
+    pdf_files = st.file_uploader("📄 발주서 PDF 업로드 (다중 선택 가능)", type=["pdf"], accept_multiple_files=True)
+
+    if pdf_files:
+        if st.button("🔍 발주 정보 정밀 분석"):
+            with st.spinner("PDF 데이터 파싱 중..."):
+                st.session_state.extracted_data = _extract_pdf_data(pdf_files)
+            st.rerun()
+
+        if st.session_state.extracted_data:
+            st.subheader("📊 1. 발주 데이터 통합 편집 (수정 가능)")
+            st.caption("입고예정일(date)과 센터가 동일하면 발주번호가 달라도 같은 센터 물량으로 자동 묶입니다.")
+            edited_df = st.data_editor(pd.DataFrame(st.session_state.extracted_data), use_container_width=True)
+
+            st.divider()
+            st.subheader("📦 2. 팔레트 적재 방식 선택 및 미리보기")
+
+            packing_mode = st.radio(
+                "팔레트 내 상품 구성 방식",
+                options=[
+                    "한 팔레트에 상품 합포장 (잔여 수량 자동 합치기)",
+                    "상품(SKU)별 팔레트 분리 적재"
+                ],
+                index=0,
+                horizontal=True,
+                help="합포장 선택 시 동일 센터·입고예정일 내에서 1팔레트 미만 잔여 박스들을 적재율 100% 한도 내로 한 팔레트에 묶습니다."
+            )
+            is_mix_mode = packing_mode.startswith("한 팔레트에 상품 합포장")
+
+            # 선택한 옵션에 따른 팔레트 계획 실시간 계산 및 미리보기 표시
+            pallet_plan = build_pallet_plan(edited_df, mix_products=is_mix_mode)
+
+            preview_rows = []
+            for p in pallet_plan:
+                po_summary = ", ".join(sorted(set(it["po_num"] for it in p["items"])))
+                item_summary = " / ".join([f"{it['name']}({it['qty']}박스)" for it in p["items"]])
+                total_boxes = sum(it["qty"] for it in p["items"])
+                preview_rows.append({
+                    "입고예정일": p["date"],
+                    "입고센터": p["center"],
+                    "팔레트 번호": p["no"],
+                    "포함 발주번호": po_summary,
+                    "적재 상품 내역": item_summary,
+                    "총 박스수": total_boxes,
+                    "적재율": f"{min(p['fill_ratio'] * 100, 100):.0f}%"
+                })
+
+            st.dataframe(pd.DataFrame(preview_rows), use_container_width=True, hide_index=True)
+
+            total_slides = len(pallet_plan) * 2
+            mode_tag = "합포장" if is_mix_mode else "SKU분리"
+
+            if st.button(f"🚀 PPT 생성하기 (총 {len(pallet_plan)}팔레트 / {total_slides}장)"):
+                try:
+                    ppt_bytes = _build_pptx(TEMPLATE_PATH, pallet_plan)
+                    st.download_button(
+                        label=f"📥 최종 PPT 다운로드 (밀크런_{mode_tag}_{total_slides}장.pptx)",
+                        data=ppt_bytes,
+                        file_name=f"밀크런_{mode_tag}_{total_slides}장.pptx",
+                        mime="application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                    )
+                    st.success(f"✅ 총 {len(pallet_plan)}개 팔레트({total_slides}슬라이드) 구성으로 PPT 생성이 완료되었습니다!")
+                except Exception as e:
+                    st.error(f"작업 중 오류 발생: {e}")
+
+if check_password():
+    show_milkrun_ppt()
