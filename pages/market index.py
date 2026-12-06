@@ -146,7 +146,7 @@ with st.sidebar:
 
     st.divider()
     st.subheader("HDPE 기준 단가 & 경보 설정")
-    hdpe_usd_mt = st.number_input("현재 HDPE 기준 오퍼가 ($/MT)", value=1050, step=10, help="국내 석유화학사(GS/대한유화) 공시 및 매입 기준 국제 환산 단가")
+    hdpe_usd_mt = st.number_input("현재 HDPE 기준 오퍼가 ($/MT)", value=1440, step=10, help="국내 석유화학사(GS/대한유화) 공시 및 매입 기준 국제 환산 단가")
     alert_exchange = st.number_input("환율 경보 기준 (원/$)", value=1420, step=5)
     
     # HDPE 원화 환산 시계열 컬럼 생성
