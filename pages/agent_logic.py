@@ -8,8 +8,7 @@ import time
 import datetime
 import pandas as pd
 
-MODEL_ID = "gemini-2.5-flash"
-
+MODEL_ID = "gemini-3.5-flash-lite"
 
 def _get_secret(key: str) -> str:
     """st.secrets에서 필수 보안 키를 안전하게 로드"""
