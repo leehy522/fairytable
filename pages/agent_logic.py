@@ -92,18 +92,25 @@ def get_github_context(target_files: tuple = ("app.py", "pages/invoice.py", "pag
 
 
 def get_chat_session(api_key: str = None):
-    """API 키를 인자로 받거나 st.secrets['GEMINI_API_KEY']에서 자동 로드"""
+    """API 키 또는 MODEL_ID가 변경되면 세션을 새로 생성"""
     try:
         resolved_key = _resolve_api_key(api_key)
     except ValueError as ve:
         st.session_state.init_error = str(ve)
         return None
 
-    if "gemini_client" not in st.session_state or st.session_state.get("current_api_key") != resolved_key:
+    need_refresh = (
+        "gemini_client" not in st.session_state
+        or st.session_state.get("current_api_key") != resolved_key
+        or st.session_state.get("current_model_id") != MODEL_ID
+    )
+
+    if need_refresh:
         try:
             client = genai.Client(api_key=resolved_key)
             st.session_state.gemini_client = client
             st.session_state.current_api_key = resolved_key
+            st.session_state.current_model_id = MODEL_ID
 
             chat = client.chats.create(model=MODEL_ID)
             st.session_state.gemini_chat_session = chat
@@ -112,7 +119,6 @@ def get_chat_session(api_key: str = None):
             return None
 
     return st.session_state.get("gemini_chat_session")
-
 
 def analyze_order_data(api_key: str, user_prompt: str) -> str:
     """기존 app.py 호출 순서(api_key, user_prompt)와 호환되는 대화 분석 함수"""
