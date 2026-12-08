@@ -10,43 +10,53 @@ import pandas as pd
 
 MODEL_ID = "gemini-2.5-flash"
 
+
 def _get_secret(key: str) -> str:
     """st.secrets에서 필수 보안 키를 안전하게 로드"""
     val = st.secrets.get(key, "")
     if not val:
         raise ValueError(f"보안 설정 누락: st.secrets에 '{key}'가 등록되지 않았습니다.")
-    return val
+    return str(val).strip()
+
+
+def _resolve_api_key(api_key: str = None) -> str:
+    """UI 입력값 또는 st.secrets에서 유효한 영문/숫자 API 키를 추출"""
+    candidate = api_key.strip() if isinstance(api_key, str) else ""
+    if not candidate:
+        candidate = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+
+    if not candidate:
+        raise ValueError("GEMINI_API_KEY가 입력되지 않았으며 st.secrets에도 없습니다.")
+    if not candidate.isascii():
+        raise ValueError("API 키에 한글 또는 비ASCII 문자가 포함되어 있습니다. 호출 인자 순서 또는 Secrets 값을 확인해주세요.")
+    return candidate
+
 
 @st.cache_data(ttl=300, show_spinner=False)
 def get_sheet_data() -> str:
-    """서비스 계정(Service Account) 비공개 인증을 통해 구글 시트 데이터 로드"""
+    """기존 [connections.gsheets] 설정을 그대로 사용하여 비공개 시트 로드"""
     try:
-        # 1. 서비스 계정 JSON 정보가 secrets에 있는 경우 (비공개 시트 직접 접근 - 권장)
-        if "gcp_service_account" in st.secrets:
-            scopes = [
-                "https://www.googleapis.com/auth/spreadsheets.readonly",
-                "https://www.googleapis.com/auth/drive.readonly",
-            ]
-            creds = Credentials.from_service_account_info(
-                dict(st.secrets["gcp_service_account"]), scopes=scopes
-            )
-            gc = gspread.authorize(creds)
-            sheet_id = _get_secret("GOOGLE_SHEET_ID")
-            worksheet_name = st.secrets.get("GOOGLE_WORKSHEET_NAME", "시트1")
-            
-            sh = gc.open_by_key(sheet_id)
-            worksheet = sh.worksheet(worksheet_name)
-            records = worksheet.get_all_records()
-            df = pd.DataFrame(records)
-            return df.to_string(index=False)
+        gs_conf = dict(st.secrets["connections"]["gsheets"])
+        sheet_url = gs_conf.pop("spreadsheet")
+        worksheet_name = gs_conf.pop("worksheet", None)
 
-        # 2. 폴백(Fallback): secrets에 숨겨둔 비공개 CSV 링크 사용
-        csv_url = _get_secret("SHEET_CSV_URL")
-        df = pd.read_csv(csv_url, on_bad_lines="skip", engine="python")
+        scopes = [
+            "https://www.googleapis.com/auth/spreadsheets.readonly",
+            "https://www.googleapis.com/auth/drive.readonly",
+        ]
+        creds = Credentials.from_service_account_info(gs_conf, scopes=scopes)
+        gc = gspread.authorize(creds)
+
+        sh = gc.open_by_url(sheet_url)
+        worksheet = sh.worksheet(worksheet_name) if worksheet_name else sh.get_worksheet(0)
+
+        records = worksheet.get_all_records()
+        df = pd.DataFrame(records)
         return df.to_string(index=False)
 
     except Exception as e:
         return f"시트 데이터 로드 실패: {e}"
+
 
 @st.cache_data(ttl=300, show_spinner=False)
 def get_github_context(target_files: tuple = ("app.py", "pages/invoice.py", "pages/cost_simulator.py")) -> str:
@@ -81,11 +91,13 @@ def get_github_context(target_files: tuple = ("app.py", "pages/invoice.py", "pag
     except Exception as e:
         return f"\n\n[깃허브 연동 참고]: 코드 스캔 중 예외 발생 ({e})"
 
+
 def get_chat_session(api_key: str = None):
     """API 키를 인자로 받거나 st.secrets['GEMINI_API_KEY']에서 자동 로드"""
-    resolved_key = api_key or st.secrets.get("GEMINI_API_KEY", "")
-    if not resolved_key:
-        st.session_state.init_error = "GEMINI_API_KEY가 입력되지 않았으며 st.secrets에도 없습니다."
+    try:
+        resolved_key = _resolve_api_key(api_key)
+    except ValueError as ve:
+        st.session_state.init_error = str(ve)
         return None
 
     if "gemini_client" not in st.session_state or st.session_state.get("current_api_key") != resolved_key:
@@ -102,7 +114,9 @@ def get_chat_session(api_key: str = None):
 
     return st.session_state.get("gemini_chat_session")
 
-def analyze_order_data(user_prompt: str, api_key: str = None) -> str:
+
+def analyze_order_data(api_key: str, user_prompt: str) -> str:
+    """기존 app.py 호출 순서(api_key, user_prompt)와 호환되는 대화 분석 함수"""
     if st.session_state.get("init_error"):
         err = st.session_state.init_error
         st.session_state.init_error = None
@@ -110,7 +124,9 @@ def analyze_order_data(user_prompt: str, api_key: str = None) -> str:
 
     chat_session = get_chat_session(api_key)
     if not chat_session:
-        return "❌ 제미나이 API 연결 실패: API 키 또는 Secrets 설정을 확인해주세요."
+        err = st.session_state.get("init_error", "API 키 또는 Secrets 설정을 확인해주세요.")
+        st.session_state.init_error = None
+        return f"❌ 제미나이 API 연결 실패: {err}"
 
     github_code_context = get_github_context()
     live_sheet_data = get_sheet_data()
@@ -147,11 +163,12 @@ def analyze_order_data(user_prompt: str, api_key: str = None) -> str:
             else:
                 return f"❌ [API 통신 중 에러 발생]: {error_str}"
 
-def generate_and_create_pr(task_description: str, target_file_path: str = None, api_key: str = None, github_token: str = None):
-    """모든 인증 키를 st.secrets에서 자동 참조하도록 보안 강화"""
+
+def generate_and_create_pr(api_key: str, github_token: str, task_description: str, target_file_path: str = None):
+    """기존 app.py 호출 순서(api_key, github_token, task_description, target_file_path)와 호환되는 PR 생성 함수"""
     try:
-        resolved_api_key = api_key or _get_secret("GEMINI_API_KEY")
-        resolved_gh_token = github_token or _get_secret("GITHUB_TOKEN")
+        resolved_api_key = _resolve_api_key(api_key)
+        resolved_gh_token = (github_token.strip() if isinstance(github_token, str) and github_token.strip() else "") or _get_secret("GITHUB_TOKEN")
         repo_name = st.secrets.get("GITHUB_REPO", "leehy522/fairytable")
         branch_name = st.secrets.get("GITHUB_BRANCH", "develop")
 
