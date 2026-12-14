@@ -11,3 +11,5 @@ pdfplumber
 google-genai
 PyGithub
 plotly
+gspread
+google-auth

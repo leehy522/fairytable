@@ -1,7 +1,7 @@
 import streamlit as st
 import pandas as pd
-from urllib.parse import quote
 from auth import check_password
+from sheet_data import load_sheet_df
 import io
 import re
 import os
@@ -14,14 +14,9 @@ def show_openmarket_calc():
 
     try:
         # 1. 데이터 원격 로드 및 시트 정의
-        sheet_id = "13ldXPSVT7CFyNZRj-6Rlv3aXMqOhflquUtcZom5cJzU"
-        sheet_name_1 = quote("상품목록")      
-        sheet_name_2 = quote("원가기준")      
-        sheet_name_3 = quote("네이버 판매가") 
-        
-        df_products = pd.read_csv(f"https://docs.google.com/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&sheet={sheet_name_1}")
-        df_costs = pd.read_csv(f"https://docs.google.com/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&sheet={sheet_name_2}")
-        df_sales = pd.read_csv(f"https://docs.google.com/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&sheet={sheet_name_3}")
+        df_products = load_sheet_df("상품목록")
+        df_costs = load_sheet_df("원가기준")
+        df_sales = load_sheet_df("네이버 판매가")
         
         # [정문화] 맥(Mac) 환경 등에서 발생하는 한글 자소 분리(NFD) 현상 및 공백 일괄 청소
         for df in [df_products, df_costs, df_sales]:
