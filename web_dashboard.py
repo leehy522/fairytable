@@ -1,3 +1,5 @@
+import hmac
+
 import streamlit as st
 import yfinance as yf
 import pandas as pd
@@ -17,9 +19,21 @@ st.set_page_config(page_title="요정비닐 스마트 시스템", layout="wide")
 
 # --- [2. 로그인 보안 로직] ---
 def check_password():
-    """아이디와 비밀번호를 확인하여 로그인을 제어합니다."""
-    USER_ID = ""
-    USER_PW = "" #
+    """아이디와 비밀번호를 확인하여 로그인을 제어합니다.
+
+    자격 증명은 코드에 넣지 않고 Streamlit secrets에서 읽습니다.
+    secrets가 설정되지 않았으면 로그인 화면을 열지 않고 잠급니다(fail-closed).
+    """
+    try:
+        user_id = str(st.secrets["USER_ID"])
+        user_pw = str(st.secrets["USER_PW"])
+    except Exception:
+        st.error("⚠️ 서버에 로그인 정보가 설정되지 않아 시스템을 잠급니다. 관리자에게 문의하세요.")
+        return False
+
+    if not user_id or not user_pw:
+        st.error("⚠️ 서버에 로그인 정보가 설정되지 않아 시스템을 잠급니다. 관리자에게 문의하세요.")
+        return False
 
     if "password_correct" not in st.session_state:
         st.session_state.password_correct = False
@@ -35,7 +49,7 @@ def check_password():
         input_pw = st.text_input("Password", type="password", placeholder="비밀번호 입력", key="login_pw")
         
         if st.button("로그인 실행"):
-            if input_id == USER_ID and input_pw == USER_PW:
+            if hmac.compare_digest(input_id, user_id) and hmac.compare_digest(input_pw, user_pw):
                 st.session_state.password_correct = True
                 st.rerun() # 성공 시 즉시 화면 갱신
             else:
