@@ -28,18 +28,17 @@ def _fetch_items(url_map: dict, keyword: str, start_dt: str,
     results = []
     for category, url in url_map.items():
         try:
-            full_url = (
-                f"{url}"
-                f"?serviceKey={_AUTH_KEY}"
-                f"&bidNtceNm={keyword}"
-                f"&type=json"
-                f"&numOfRows={rows}"
-                f"&pageNo=1"
-                f"&inqryDiv=1"
-                f"&inqryBgnDt={start_dt}"
-                f"&inqryEndDt={end_dt}"
-            )
-            res = requests.get(full_url, timeout=15)
+            params = {
+                "serviceKey": _AUTH_KEY,
+                "bidNtceNm": keyword,
+                "type": "json",
+                "numOfRows": rows,
+                "pageNo": 1,
+                "inqryDiv": 1,
+                "inqryBgnDt": start_dt,
+                "inqryEndDt": end_dt,
+            }
+            res = requests.get(url, params=params, timeout=15)
 
             if res.status_code == 200:
                 raw = res.json().get("response", {}).get("body", {}).get("items", [])

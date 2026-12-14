@@ -1,7 +1,7 @@
 import streamlit as st
 import pandas as pd
-from urllib.parse import quote
 from auth import check_password
+from sheet_data import load_sheet_df
 import io
 import re
 import datetime
@@ -13,12 +13,9 @@ def show_margin_calc():
 
     try:
         # 1. 데이터 로드 및 정규화
-        sheet_id = "13ldXPSVT7CFyNZRj-6Rlv3aXMqOhflquUtcZom5cJzU"
-        s1, s2, s3 = quote("상품목록"), quote("원가기준"), quote("월별납품가")
-        
-        df_p = pd.read_csv(f"https://docs.google.com/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&sheet={s1}")
-        df_c = pd.read_csv(f"https://docs.google.com/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&sheet={s2}")
-        df_m = pd.read_csv(f"https://docs.google.com/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&sheet={s3}")
+        df_p = load_sheet_df("상품목록")
+        df_c = load_sheet_df("원가기준")
+        df_m = load_sheet_df("월별납품가")
         
         for df in [df_p, df_c, df_m]:
             df.columns = [unicodedata.normalize('NFC', str(c)).strip() for c in df.columns]

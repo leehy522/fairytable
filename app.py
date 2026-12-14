@@ -2,7 +2,7 @@ import os
 import streamlit as st
 from auth import check_password
 import importlib.util
-from pages.agent_logic import generate_and_create_pr, analyze_order_data
+from agent_logic import generate_and_create_pr, analyze_order_data
 
 # 1. 페이지 기본 설정
 st.set_page_config(page_title="요정비닐 통합 시스템", page_icon="🏭", layout="wide")
@@ -26,7 +26,7 @@ MENU_MAP = {
     "🏷️ 상품 실시간 현황": "product_status.py",
     "📦 택배 송장 변환": "invoice.py",
     "🏭 원가 시뮬레이터": "cost_simulator.py",
-    "📈 시장 지표 분석": "market_index.py",
+    "📈 시장 지표 분석": "market index.py",
     "🚚 밀크런 PPT 변환": "milkrun_ppt.py",
     "🏛️ 나라장터 입찰": "narajangte.py",
 }

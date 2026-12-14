@@ -5,8 +5,8 @@ import unicodedata
 import math
 import pdfplumber
 from datetime import datetime
-from urllib.parse import quote
 from auth import check_password
+from sheet_data import load_sheet_df
 
 def clean_num(value):
     if pd.isna(value) or value == '': 
@@ -132,9 +132,7 @@ def show_production_order():
     """, unsafe_allow_html=True)
 
     try:
-        sheet_id = "13ldXPSVT7CFyNZRj-6Rlv3aXMqOhflquUtcZom5cJzU"
-        sheet_name = quote("상품목록")
-        df_products = pd.read_csv(f"https://docs.google.com/spreadsheets/d/{sheet_id}/gviz/tq?tqx=out:csv&sheet={sheet_name}")
+        df_products = load_sheet_df("상품목록")
         df_products.columns = [unicodedata.normalize('NFC', str(c)).strip() for c in df_products.columns]
         
         # -----------------------------------------------------------

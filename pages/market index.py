@@ -1,4 +1,5 @@
 import streamlit as st
+from auth import check_password
 import pandas as pd
 import numpy as np
 import yfinance as yf
@@ -12,6 +13,9 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+if not check_password():
+    st.stop()
 
 st.markdown("""
 <style>
