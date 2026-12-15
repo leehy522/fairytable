@@ -154,10 +154,13 @@ def naver_update_campaign_status_and_budget(
     pause: bool = None,
     daily_budget: int = None
 ) -> str:
-    """특정 캠페인의 운영 상태(ON/OFF) 또는 일예산(원)을 수정합니다."""
+    """
+    특정 네이버 검색광고 캠페인의 운영 상태(ON/OFF) 또는 일예산(원)을 수정합니다.
+    (네이버 API 규격에 맞춰 userLock과 dailyBudget을 각각 분리하여 PUT 요청)
+    """
     try:
         current = _naver_ad_request("GET", f"/ncc/campaigns/{campaign_id}")
-        payload = {
+        base_payload = {
             "nccCampaignId": campaign_id,
             "name": current.get("name"),
             "campaignTp": current.get("campaignTp"),
@@ -165,29 +168,45 @@ def naver_update_campaign_status_and_budget(
             "usePeriod": current.get("usePeriod", False),
             "userLock": current.get("userLock", False),
             "dailyBudget": current.get("dailyBudget", 0),
+            "useDailyBudget": current.get("useDailyBudget", True),
         }
 
-        fields_to_update = []
-        if pause is not None:
-            payload["userLock"] = bool(pause)
-            fields_to_update.append("userLock")
+        updated = current
 
+        # 1. 일예산 변경 요청 (dailyBudget 단독 fields 호출)
         if daily_budget is not None:
             budget_int = int(daily_budget)
             if budget_int < 0 or budget_int > 500000:
-                return "안전 제한 초과: 일예산은 0원 ~ 500,000원 사이로만 설정할 수 있습니다."
-            payload["dailyBudget"] = budget_int
-            fields_to_update.append("dailyBudget")
+                return "안전 제한 초과: 일예산은 0원(무제한) ~ 500,000원 사이로만 설정할 수 있습니다."
 
-        if not fields_to_update:
-            return "변경할 항목이 지정되지 않았습니다."
+            budget_payload = dict(base_payload)
+            budget_payload["dailyBudget"] = budget_int
+            budget_payload["useDailyBudget"] = budget_int > 0
 
-        updated = _naver_ad_request(
-            "PUT",
-            f"/ncc/campaigns/{campaign_id}",
-            params={"fields": ",".join(fields_to_update)},
-            body=payload
-        )
+            updated = _naver_ad_request(
+                "PUT",
+                f"/ncc/campaigns/{campaign_id}",
+                params={"fields": "dailyBudget"},
+                body=budget_payload
+            )
+            base_payload["dailyBudget"] = updated.get("dailyBudget", budget_int)
+            base_payload["useDailyBudget"] = updated.get("useDailyBudget", budget_int > 0)
+
+        # 2. 운영 상태(ON/OFF) 변경 요청 (userLock 단독 fields 호출)
+        if pause is not None:
+            lock_payload = dict(base_payload)
+            lock_payload["userLock"] = bool(pause)
+
+            updated = _naver_ad_request(
+                "PUT",
+                f"/ncc/campaigns/{campaign_id}",
+                params={"fields": "userLock"},
+                body=lock_payload
+            )
+
+        if daily_budget is None and pause is None:
+            return "변경할 항목(pause 또는 daily_budget)이 지정되지 않았습니다."
+
         state_str = "일시중지(OFF)" if updated.get("userLock") else "운영중(ON)"
         return (
             f"캠페인 수정 완료: [{updated.get('name')}] | "
