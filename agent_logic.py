@@ -15,7 +15,7 @@ import datetime
 import pandas as pd
 
 # 공식 Gemini API 모델명 적용 (도구 호출 안정성 확보)
-MODEL_ID = "gemini-2.5-flash"
+MODEL_ID = "gemini-3.5-flash-lite"
 NAVER_AD_BASE_URL = "https://api.searchad.naver.com"
 
 
