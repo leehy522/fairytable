@@ -4,6 +4,10 @@ import datetime
 from google import genai
 from google.genai import types
 
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
 from naver_ads_client import NAVER_AD_TOOLS
 
 MODEL_ID = "gemini-3.5-flash-lite"
