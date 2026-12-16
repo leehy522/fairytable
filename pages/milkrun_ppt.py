@@ -11,7 +11,10 @@ from pptx.util import Pt
 from auth import check_password
 
 # 1. 페이지 기본 설정
-st.set_page_config(page_title="밀크런 PPT 자동변환", page_icon="🚚", layout="wide")
+try:
+    st.set_page_config(page_title="밀크런 PPT 자동변환", page_icon="🚚", layout="wide")
+except Exception:
+    pass
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 #  헬퍼 함수 (적재 용량 및 슬라이드 조작)
