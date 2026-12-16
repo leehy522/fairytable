@@ -24,11 +24,15 @@ MENU_MAP = {
     "🏠 홈": None,
     "🤖 AI 시스템 아키텍트": "ai_architect",
     "🏷️ 상품 실시간 현황": "product_status.py",
+    "📋 생산 작업 지시서": "production_order.py",
     "📦 택배 송장 변환": "invoice.py",
-    "🏭 원가 시뮬레이터": "cost_simulator.py",
-    "📈 시장 지표 분석": "market index.py",
     "🚚 밀크런 PPT 변환": "milkrun_ppt.py",
+    "🏭 원가 시뮬레이터": "cost_simulator.py",
+    "🛡️ 마진 정밀 시뮬레이터": "margin_calc.py",
+    "🛍️ 오픈마켓 수익 분석": "openmarket_calc.py",
+    "📈 시장 지표 분석": "market index.py",
     "🏛️ 나라장터 입찰": "narajangte.py",
+    "📢 네이버 검색광고 관리": "naver_ads.py",
 }
 
 # 5. 간소화된 사이드바 렌더링 (보안 상태 표시)
