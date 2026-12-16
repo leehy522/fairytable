@@ -1,4 +1,3 @@
-
 name: Weekly Naver Search Ad Optimizer
 
 on:
@@ -27,6 +26,7 @@ jobs:
 
       - name: Run weekly Naver Search Ad optimization
         env:
+          PYTHONPATH: .
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NAVER_AD_CUSTOMER_ID: ${{ secrets.NAVER_AD_CUSTOMER_ID }}
           NAVER_AD_ACCESS_LICENSE: ${{ secrets.NAVER_AD_ACCESS_LICENSE }}
