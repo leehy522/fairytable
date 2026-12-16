@@ -279,6 +279,5 @@ def show_production_order():
     except Exception as e:
         st.error(f"시스템 오류가 발생했습니다: {e}")
 
-if __name__ == "__main__":
-    if check_password():
-        show_production_order()
+if check_password():
+    show_production_order()
