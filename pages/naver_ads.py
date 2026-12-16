@@ -9,11 +9,14 @@ from agent_logic import (
     analyze_order_data,
 )
 
-st.set_page_config(
-    page_title="네이버 검색광고 관리 | 요정비닐 ERP",
-    page_icon="📢",
-    layout="wide",
-)
+try:
+    st.set_page_config(
+        page_title="네이버 검색광고 관리 | 요정비닐 ERP",
+        page_icon="📢",
+        layout="wide",
+    )
+except Exception:
+    pass
 
 st.title("📢 네이버 검색광고 실시간 관리")
 st.caption("요정비닐 · 페어리테이블 검색광고 캠페인 성과 조회 및 ON/OFF · 일예산 · 입찰가 원클릭 제어")
