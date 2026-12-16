@@ -13,3 +13,4 @@ PyGithub
 plotly
 gspread
 google-auth
+xlsxwriter
