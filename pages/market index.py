@@ -7,12 +7,15 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from datetime import datetime, timedelta
 
-st.set_page_config(
-    page_title="요정비닐 ERP - HDPE 시장 지표 관제 센터",
-    page_icon="📊",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+try:
+    st.set_page_config(
+        page_title="요정비닐 ERP - HDPE 시장 지표 관제 센터",
+        page_icon="📊",
+        layout="wide",
+        initial_sidebar_state="expanded"
+    )
+except Exception:
+    pass
 
 if not check_password():
     st.stop()
