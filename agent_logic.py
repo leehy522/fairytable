@@ -208,13 +208,14 @@ def generate_and_create_pr(api_key: str, github_token: str, task_description: st
         file_sha = None
 
         if target_file_path:
+            target_file_path = target_file_path.strip().lstrip("./")
             try:
                 f_content = repo.get_contents(target_file_path, ref=branch_name)
                 existing_code = f_content.decoded_content.decode("utf-8")
                 file_sha = f_content.sha
                 is_update = True
-            except Exception:
-                is_update = False
+            except Exception as e:
+                return False, f"대상 파일('{target_file_path}')을 '{branch_name}' 브랜치에서 찾지 못했습니다: {e}", ""
 
         if is_update:
             prompt = (
