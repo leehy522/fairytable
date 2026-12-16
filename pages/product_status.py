@@ -3,7 +3,10 @@ import pandas as pd
 from auth import check_password
 
 # 페이지 기본 설정 (상단에 위치)
-st.set_page_config(page_title="상품 실시간 현황", page_icon="🏷️", layout="wide")
+try:
+    st.set_page_config(page_title="상품 실시간 현황", page_icon="🏷️", layout="wide")
+except Exception:
+    pass
 
 def show_product_status():
     st.title("🏷️ 상품 실시간 현황")
