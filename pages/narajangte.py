@@ -5,7 +5,10 @@ import streamlit as st
 from auth import check_password
 
 # 1. 페이지 설정 및 보안 (최상단)
-st.set_page_config(page_title="나라장터 입찰분석", page_icon="🏛️", layout="wide")
+try:
+    st.set_page_config(page_title="나라장터 입찰분석", page_icon="🏛️", layout="wide")
+except Exception:
+    pass
 
 if not check_password():
     st.stop()
