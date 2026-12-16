@@ -11,6 +11,16 @@ st.set_page_config(page_title="요정비닐 통합 시스템", page_icon="🏭",
 if not check_password():
     st.stop()
 
+# Streamlit 기본 영문 멀티페이지 네비게이션 숨김 (커스텀 한글 메뉴만 표시)
+st.markdown(
+    """
+    <style>
+        [data-testid="stSidebarNav"] { display: none !important; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 # 3. secrets.toml에서 API 키와 깃허브 토큰을 자동 로드 (수동 입력 불필요)
 try:
     gemini_api_key = st.secrets["GEMINI_API_KEY"]
@@ -76,40 +86,48 @@ if selection == "🏠 홈":
         st.warning("⚠️ **주의**\n업무 종료 시 반드시 로그아웃을 클릭하여 세션을 종료하십시오.")
 
 elif selection == "🤖 AI 시스템 아키텍트":
-    st.title("🤖 요정비닐 AI 시스템 아키텍트 & 자율 코딩 센터")
-    st.caption("대화형 코드 진단부터 깃허브 자율 PR 상신까지 웹에서 원클릭으로 제어합니다.")
-    
-    sub_tab1, sub_tab2 = st.tabs(["💬 1:1 아키텍트 챗봇", "🚀 자율 코딩 & 깃허브 PR 상신"])
-    
-    # [탭 1] 실시간 챗봇
-    with sub_tab1:
-        st.subheader("💬 AI 시스템 아키텍트와 대화하기")
-        
-        if "messages" not in st.session_state:
-            st.session_state.messages = [
-                {"role": "model", "content": "안녕하세요 대표님! 요정비닐 시스템 아키텍트 에이전트입니다. 코드 개선안이나 시스템 구조 진단에 대해 말씀해 주세요."}
-            ]
+    st.title("🤖 요정비닐 AI 시스템 아키텍트")
+    st.caption("1:1 대화로 시스템을 진단·설계하고, 확정된 내용을 바로 GitHub PR로 상신합니다.")
 
-        for msg in st.session_state.messages:
-            with st.chat_message("ai" if msg["role"] == "model" else "user"):
-                st.markdown(msg["content"])
+    if "messages" not in st.session_state:
+        st.session_state.messages = [
+            {"role": "model", "content": "안녕하세요 대표님! 요정비닐 시스템 아키텍트 에이전트입니다. 코드 개선안이나 시스템 구조 진단에 대해 말씀해 주세요."}
+        ]
 
-        if prompt := st.chat_input("아키텍트에게 문의할 내용을 입력하세요..."):
-            st.session_state.messages.append({"role": "user", "content": prompt})
-            with st.chat_message("user"):
-                st.markdown(prompt)
+    for msg in st.session_state.messages:
+        with st.chat_message("ai" if msg["role"] == "model" else "user"):
+            st.markdown(msg["content"])
 
-            with st.chat_message("ai"):
-                with st.spinner("아키텍트가 분석 중입니다..."):
-                    ai_response = analyze_order_data(gemini_api_key, prompt)
-                    st.markdown(ai_response)
-                    st.session_state.messages.append({"role": "model", "content": ai_response})
+    if prompt := st.chat_input("아키텍트에게 문의하거나 수정할 내용을 입력하세요..."):
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
 
-    # [탭 2] 자율 코딩 및 깃허브 PR 상신
-    with sub_tab2:
-        st.subheader("🚀 AI 자율 코딩 및 깃허브 결재(PR) 자동 상신")
-        st.caption("작업 지시를 내리면 에이전트가 코드를 직접 짜서 깃허브 저장소에 PR을 올립니다.")
+        with st.chat_message("ai"):
+            with st.spinner("아키텍트가 분석 중입니다..."):
+                ai_response = analyze_order_data(gemini_api_key, prompt)
+                st.markdown(ai_response)
+                st.session_state.messages.append({"role": "model", "content": ai_response})
 
+    # 대화 내용을 바탕으로 바로 GitHub PR 상신
+    last_user_msg = next(
+        (m["content"] for m in reversed(st.session_state.messages) if m["role"] == "user"),
+        "",
+    )
+    last_ai_msg = next(
+        (m["content"] for m in reversed(st.session_state.messages) if m["role"] == "model"),
+        "",
+    )
+    if last_user_msg:
+        default_pr_task = (
+            f"[사용자 요청]\n{last_user_msg}\n\n"
+            f"[아키텍트 분석 및 제안]\n{last_ai_msg}"
+        )
+    else:
+        default_pr_task = "원가 시뮬레이터 모듈에 예외 처리 로직과 UI 디자인 개선 코드를 추가해줘."
+
+    st.divider()
+    with st.expander("🚀 대화 내용으로 GitHub PR 상신하기", expanded=False):
         editable_files = [
             "pages/cost_simulator.py",
             "pages/margin_calc.py",
@@ -131,21 +149,24 @@ elif selection == "🤖 AI 시스템 아키텍트":
         selected_target = st.selectbox("수정할 대상 파일 선택", options=editable_files, index=0)
         target_path = None if selected_target == "(신규 파일 생성)" else selected_target
 
-        task_input = st.text_area(
-            "실무 코드 고도화 작업 지시서",
-            value="원가 시뮬레이터 모듈에 예외 처리 로직과 UI 디자인 개선 코드를 추가해줘."
+        pr_task_input = st.text_area(
+            "GitHub PR 작업 지시서 (최신 대화 내용이 자동 입력되며 수정 가능합니다)",
+            value=default_pr_task,
+            height=220,
         )
 
-        if st.button("🚀 AI 자율 코딩 및 PR 생성 실행", type="primary"):
-            with st.spinner("AI 아키텍트가 코드를 작성하고 깃허브에 PR을 올리는 중입니다..."):
-                success, result_msg, generated_code = generate_and_create_pr(
-                    gemini_api_key, github_token, task_input, target_file_path=target_path
-                )
-                
+        if st.button("🚀 이 내용으로 PR 생성 실행", type="primary"):
+            if not pr_task_input.strip():
+                st.warning("작업 지시서를 입력해 주세요.")
+            else:
+                with st.spinner("AI 아키텍트가 코드를 작성하고 깃허브에 PR을 올리는 중입니다..."):
+                    success, result_msg, generated_code = generate_and_create_pr(
+                        gemini_api_key, github_token, pr_task_input, target_file_path=target_path
+                    )
+
                 if success:
                     st.success("🎉 AI 아키텍트가 성공적으로 코드를 작성하고 결재 서류(PR)를 올렸습니다!")
                     st.markdown(f"👉 **생성된 깃허브 PR 확인하기:** [바로 가기 링크]({result_msg})")
-                    
                     with st.expander("📝 에이전트가 작성한 실무 코드 보기"):
                         st.code(generated_code, language="python")
                 else:
