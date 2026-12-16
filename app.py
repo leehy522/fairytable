@@ -109,16 +109,37 @@ elif selection == "🤖 AI 시스템 아키텍트":
     with sub_tab2:
         st.subheader("🚀 AI 자율 코딩 및 깃허브 결재(PR) 자동 상신")
         st.caption("작업 지시를 내리면 에이전트가 코드를 직접 짜서 깃허브 저장소에 PR을 올립니다.")
-        
+
+        editable_files = [
+            "pages/cost_simulator.py",
+            "pages/margin_calc.py",
+            "pages/openmarket_calc.py",
+            "pages/product_status.py",
+            "pages/production_order.py",
+            "pages/invoice.py",
+            "pages/milkrun_ppt.py",
+            "pages/market index.py",
+            "pages/narajangte.py",
+            "pages/naver_ads.py",
+            "app.py",
+            "auth.py",
+            "agent_logic.py",
+            "naver_ads_client.py",
+            "sheet_data.py",
+            "(신규 파일 생성)",
+        ]
+        selected_target = st.selectbox("수정할 대상 파일 선택", options=editable_files, index=0)
+        target_path = None if selected_target == "(신규 파일 생성)" else selected_target
+
         task_input = st.text_area(
             "실무 코드 고도화 작업 지시서",
             value="원가 시뮬레이터 모듈에 예외 처리 로직과 UI 디자인 개선 코드를 추가해줘."
         )
-        
+
         if st.button("🚀 AI 자율 코딩 및 PR 생성 실행", type="primary"):
             with st.spinner("AI 아키텍트가 코드를 작성하고 깃허브에 PR을 올리는 중입니다..."):
                 success, result_msg, generated_code = generate_and_create_pr(
-                    gemini_api_key, github_token, task_input
+                    gemini_api_key, github_token, task_input, target_file_path=target_path
                 )
                 
                 if success:
