@@ -9,7 +9,7 @@ on:
     types: [opened]
 
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
   issues: write
 
@@ -17,7 +17,7 @@ jobs:
   gemini:
     if: |
       github.event_name == 'issues' ||
-      contains(github.event.comment.body, '@gemini-cli')
+      contains(github.event.comment.body, '@sujin')
     runs-on: ubuntu-latest
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -26,6 +26,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: develop
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -35,7 +38,12 @@ jobs:
       - name: Install Gemini CLI
         run: npm install -g @google/gemini-cli@latest
 
-      - name: Run Gemini CLI and post comment
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Run Gemini CLI and handle response or PR
         env:
           USER_PROMPT: ${{ github.event.comment.body || github.event.issue.body || github.event.issue.title }}
           ISSUE_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
@@ -45,11 +53,32 @@ jobs:
             exit 0
           fi
 
+          # 실행 결과 수집
           RESPONSE=$(printf '%s' "$USER_PROMPT" | gemini --skip-trust)
 
-          if [ -z "$RESPONSE" ]; then
-            echo "Gemini 응답이 비어 있습니다."
-            exit 1
-          fi
+          # 파일 변경 사항이 있는지 확인
+          if [ -n "$(git status --porcelain)" ]; then
+            BRANCH_NAME="gemini/issue-${ISSUE_NUMBER}-$(date +%s)"
+            git checkout -b "$BRANCH_NAME"
+            git add -A
+            git commit -m "chore: apply changes requested in #${ISSUE_NUMBER}"
+            git push -u origin "$BRANCH_NAME"
 
-          gh issue comment "$ISSUE_NUMBER" --body "$RESPONSE"
+            PR_URL=$(gh pr create \
+              --base develop \
+              --head "$BRANCH_NAME" \
+              --title "[Gemini] Issue #${ISSUE_NUMBER} 수정 제안" \
+              --body "Closes #${ISSUE_NUMBER}
+
+          ### 작업 요약
+          ${RESPONSE}")
+
+            gh issue comment "$ISSUE_NUMBER" --body "요청하신 코드 수정을 완료하고 PR을 생성했습니다: ${PR_URL}"
+          else
+            # 코드 변경이 없는 일반 질문/분석 요청은 댓글로만 답변
+            if [ -z "$RESPONSE" ]; then
+              echo "Gemini 응답이 비어 있습니다."
+              exit 1
+            fi
+            gh issue comment "$ISSUE_NUMBER" --body "$RESPONSE"
+          fi
