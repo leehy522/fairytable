@@ -87,25 +87,58 @@ if selection == "🏠 홈":
 
 elif selection == "🤖 AI 시스템 아키텍트":
     st.title("🤖 요정비닐 AI 시스템 아키텍트")
-    st.caption("1:1 대화로 시스템을 진단·설계하고, 확정된 내용을 바로 GitHub PR로 상신합니다.")
+    st.caption("수정할 타겟 파일을 선택하고, 이미지 및 요구사항을 입력하여 정밀 설계 후 GitHub PR로 상신합니다.")
+
+    # 수정 대상 파일 직접 선택 UI (멀티셀렉트 또는 셀렉트박스)
+    target_files_options = [
+        "app.py",
+        "agent_logic.py",
+        "naver_ads_client.py",
+        "sheet_data.py",
+        "auth.py",
+        "pages/cost_simulator.py",
+        "pages/invoice.py",
+        "pages/margin_calc.py",
+        "pages/market index.py",
+        "pages/milkrun_ppt.py",
+        "pages/narajangte.py",
+        "pages/naver_ads.py",
+        "pages/product_status.py",
+        "pages/production_order.py"
+    ]
+    
+    col_f1, col_f2 = st.columns([2, 1])
+    with col_f1:
+        selected_target_files = st.multiselect(
+            "🎯 수정할 타겟 파일 선택 (복수 선택 가능)", 
+            options=target_files_options,
+            default=["pages/narajangte.py"]
+        )
+    with col_f2:
+        uploaded_image = st.file_uploader("🖼️ 참고 이미지 첨부 (선택)", type=["png", "jpg", "jpeg"])
 
     if "messages" not in st.session_state:
         st.session_state.messages = [
-            {"role": "model", "content": "안녕하세요 대표님! 요정비닐 시스템 아키텍트 에이전트입니다. 코드 개선안이나 시스템 구조 진단에 대해 말씀해 주세요."}
+            {"role": "model", "content": "안녕하세요 대표님! 수정할 파일을 지정하고 질문해주시면 해당 파일을 타겟으로 정밀 분석 및 PR 코드를 생성해 드리겠습니다."}
         ]
 
     for msg in st.session_state.messages:
         with st.chat_message("ai" if msg["role"] == "model" else "user"):
             st.markdown(msg["content"])
 
-    if prompt := st.chat_input("아키텍트에게 문의하거나 수정할 내용을 입력하세요..."):
+    if prompt := st.chat_input("타겟 파일 수정 및 개선 요청 사항을 입력하세요..."):
+        # 선택된 파일 정보를 프롬프트에 자동 주입
+        full_prompt = f"[타겟 파일 목록: {', '.join(selected_target_files)}]\n\n{prompt}"
+        
         st.session_state.messages.append({"role": "user", "content": prompt})
         with st.chat_message("user"):
             st.markdown(prompt)
+            if uploaded_image:
+                st.image(uploaded_image, caption="첨부된 이미지", use_column_width=True)
 
         with st.chat_message("ai"):
-            with st.spinner("아키텍트가 분석 중입니다..."):
-                ai_response = analyze_order_data(gemini_api_key, prompt)
+            with st.spinner("아키텍트가 타겟 파일을 분석하고 코드를 생성 중입니다..."):
+                ai_response = analyze_order_data(gemini_api_key, full_prompt, image=uploaded_image)
                 st.markdown(ai_response)
                 st.session_state.messages.append({"role": "model", "content": ai_response})
 
@@ -120,6 +153,7 @@ elif selection == "🤖 AI 시스템 아키텍트":
     )
     if last_user_msg:
         default_pr_task = (
+            f"[수정 대상 파일: {', '.join(selected_target_files)}]\n\n"
             f"[사용자 요청]\n{last_user_msg}\n\n"
             f"[아키텍트 분석 및 제안]\n{last_ai_msg}"
         )
@@ -146,7 +180,13 @@ elif selection == "🤖 AI 시스템 아키텍트":
             "sheet_data.py",
             "(신규 파일 생성)",
         ]
-        selected_target = st.selectbox("수정할 대상 파일 선택", options=editable_files, index=0)
+        
+        # 멀티셀렉트에서 첫 번째로 선택된 파일이 있다면 기본값으로 우선 지정
+        default_idx = 0
+        if selected_target_files and selected_target_files[0] in editable_files:
+            default_idx = editable_files.index(selected_target_files[0])
+
+        selected_target = st.selectbox("수정할 대상 파일 선택", options=editable_files, index=default_idx)
         target_path = None if selected_target == "(신규 파일 생성)" else selected_target
 
         pr_task_input = st.text_area(
