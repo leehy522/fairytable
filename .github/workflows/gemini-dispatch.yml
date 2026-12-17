@@ -53,8 +53,18 @@ jobs:
             exit 0
           fi
 
+          # 해당 이슈(또는 PR 일반 대화창)의 제목, 본문, 이전 댓글 전체 히스토리 가져오기
+          HISTORY=$(gh issue view "$ISSUE_NUMBER" --comments --json title,body,comments \
+            --jq '"[제목] \(.title)\n[본문] \(.body)\n\n[이전 대화]\n" + (.comments | map("- \(.author.login): \(.body)") | join("\n"))' \
+            2>/dev/null || echo "")
+
+          FULL_PROMPT="${HISTORY}
+
+          [현재 요청]
+          ${USER_PROMPT}"
+
           # 실행 결과 수집
-          RESPONSE=$(printf '%s' "$USER_PROMPT" | gemini --skip-trust)
+          RESPONSE=$(printf '%s' "$FULL_PROMPT" | gemini --skip-trust)
 
           # 파일 변경 사항이 있는지 확인
           if [ -n "$(git status --porcelain)" ]; then
@@ -68,7 +78,7 @@ jobs:
               --base develop \
               --head "$BRANCH_NAME" \
               --title "[Gemini] Issue #${ISSUE_NUMBER} 수정 제안" \
-              --body "Closes #${ISSUE_NUMBER}
+              --body "Ref #${ISSUE_NUMBER}
 
           ### 작업 요약
           ${RESPONSE}")
