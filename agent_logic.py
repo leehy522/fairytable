@@ -137,7 +137,7 @@ def get_chat_session(api_key: str = None):
 
 
 def analyze_order_data(api_key: str, user_prompt: str) -> str:
-    """기존 app.py 호출 순서(api_key, user_prompt)와 호환 + 네이버 검색광고 고속 제어 지원"""
+    """사용자 질문 의도에 따라 네이버 검색광고 도구 바인딩 여부를 결정하여 처리"""
     if st.session_state.get("init_error"):
         err = st.session_state.init_error
         st.session_state.init_error = None
@@ -152,19 +152,42 @@ def analyze_order_data(api_key: str, user_prompt: str) -> str:
     github_code_context = get_github_context()
     live_sheet_data = get_sheet_data()
 
-    dynamic_system_instruction = (
+    # 질문 내용 키워드 분석 (나라장터, 공공데이터, 입찰 등 검색광고와 무관한 키워드 감지)
+    unrelated_keywords = ["나라장터", "입찰", "공공", "조달", "수집", "오류", "버그", "에러", "확인해", "안되는"]
+    is_ad_related = any(kw in user_prompt for kw in ["광고", "캠페인", "ROAS", "입찰가", "예산", "매출", "마케팅", "네이버 검색"])
+    
+    # 명백히 광고와 관련 없는 운영/개발/나라장터 문의인 경우 도구를 제외
+    tools_to_use = None if not is_ad_related and any(kw in user_prompt for kw in unrelated_keywords) else NAVER_AD_TOOLS
+
+    base_instruction = (
         "당신은 요정비닐(Fairy Dream Co., Ltd.) 및 페어리테이블의 스마트 팩토리 ERP AI 에이전트입니다. "
-        "등록된 네이버 검색광고 API 도구를 직접 실행하여 캠페인 성과를 조회하고 상태(ON/OFF)·일예산·입찰가를 제어할 수 있습니다.\n"
-        "[필수 응답 규칙]:\n"
-        "1. 도구를 실행하기 전에 '조회해 오겠습니다', '잠시만 기다려 주세요' 같은 예고 멘트나 새 코드 작성을 절대 먼저 출력하지 말고 즉시 도구를 호출하세요.\n"
-        "2. 광고 상태를 변경하기 전 반드시 `naver_get_campaigns_and_stats`를 먼저 호출해 실제 캠페인 ID와 성과를 확인하세요.\n"
-        "3. 애드부스트(ADVoost) 등 ROAS가 300% 미만인 비효율 캠페인은 일시중지(pause=True) 또는 예산 축소를 우선 검토하고, "
-        "ROAS가 1,000% 이상인 고효율 캠페인은 예산 집중 또는 입찰가 상향을 제안·실행하세요.\n"
-        "4. 조회 또는 수정 실행이 완료되면 결과를 마크다운 표로 간결하게 보고하세요.\n"
-        f"{github_code_context}\n\n"
-        f"--- [구글 스프레드시트 실시간 상품 데이터] ---\n"
-        f"{live_sheet_data}"
+        "사용자의 질문 의도와 맥락을 정확히 파악하여 응답하세요.\n"
     )
+
+    if tools_to_use:
+        dynamic_system_instruction = (
+            base_instruction +
+            "현재 사용자의 요청은 네이버 검색광고와 관련이 있습니다. "
+            "등록된 네이버 검색광고 API 도구를 직접 실행하여 캠페인 성과를 조회하고 상태(ON/OFF)·일예산·입찰가를 제어할 수 있습니다.\n"
+            "[필수 응답 규칙]:\n"
+            "1. 도구를 실행하기 전에 '조회해 오겠습니다', '잠시만 기다려 주세요' 같은 예고 멘트나 새 코드 작성을 절대 먼저 출력하지 말고 즉시 도구를 호출하세요.\n"
+            "2. 광고 상태를 변경하기 전 반드시 `naver_get_campaigns_and_stats`를 먼저 호출해 실제 캠페인 ID와 성과를 확인하세요.\n"
+            "3. ROAS가 300% 미만인 비효율 캠페인은 일시중지(pause=True) 또는 예산 축소를 우선 검토하고, "
+            "ROAS가 1,000% 이상인 고효율 캠페인은 예산 집중 또는 입찰가 상향을 제안·실행하세요.\n"
+            "4. 조회 또는 수정 실행이 완료되면 결과를 마크다운 표로 간결하게 보고하세요.\n"
+            f"{github_code_context}\n\n"
+            f"--- [구글 스프레드시트 실시간 상품 데이터] ---\n"
+            f"{live_sheet_data}"
+        )
+    else:
+        dynamic_system_instruction = (
+            base_instruction +
+            "현재 사용자의 요청은 나라장터, 시스템 오류, 코드 분석, ERP 데이터 조회 등 검색광고와 무관한 일반 업무/기술 문의입니다. "
+            "**절대로 네이버 검색광고 API 도구를 호출하지 말고**, 질문 내용(나라장터 정보 수집 문제, 코드 에러 등)에 대해서만 정확하고 친절하게 분석 및 답변을 제공하세요.\n"
+            f"{github_code_context}\n\n"
+            f"--- [구글 스프레드시트 실시간 상품 데이터] ---\n"
+            f"{live_sheet_data}"
+        )
 
     max_retries = 3
     wait_time = 2
@@ -175,8 +198,8 @@ def analyze_order_data(api_key: str, user_prompt: str) -> str:
                 user_prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=dynamic_system_instruction,
-                    tools=NAVER_AD_TOOLS,
-                    automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=False),
+                    tools=tools_to_use,
+                    automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=False) if tools_to_use else None,
                     temperature=0.1,
                 )
             )
