@@ -1,0 +1,44 @@
+name: Gemini Auto PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    # Draft PR이 아닐 때만 실행
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    env:
+      GEMINI_CLI_TRUST_WORKSPACE: "true"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Trust workspace directory
+        run: |
+          mkdir -p ~/.gemini
+          echo '{"'"$GITHUB_WORKSPACE"'": "TRUST_FOLDER"}' > ~/.gemini/trustedFolders.json
+
+      - name: Run Gemini PR Review
+        uses: google-github-actions/run-gemini-cli@v0
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          prompt: |
+            이 Pull Request의 변경 사항(diff)을 분석해 한국어로 코드 리뷰를 작성하고 PR에 코멘트로 남겨줘.
+
+            확인할 기준:
+            - 대상 브랜치(base): ${{ github.event.pull_request.base.ref }}
+            - 작업 브랜치(head): ${{ github.event.pull_request.head.ref }}
+            - PR 번호: #${{ github.event.pull_request.number }}
+
+            리뷰 포함 내용:
+            1. 핵심 변경 사항 요약 (3줄 이내)
+            2. 잠재적 버그, 예외 처리 누락, 보안/성능 이슈
+            3. 코드 가독성 및 개선 제안 (구체적인 코드 예시 포함)
