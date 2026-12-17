@@ -135,8 +135,8 @@ def get_chat_session(api_key: str = None):
 
     return st.session_state.get("gemini_chat_session")
 
-
-def analyze_order_data(api_key: str, user_prompt: str) -> str:
+# 139번 줄
+def analyze_order_data(api_key: str, user_prompt: str, image=None) -> str:
     """사용자 질문 의도에 따라 네이버 검색광고 도구 바인딩 여부를 결정하여 처리"""
     if st.session_state.get("init_error"):
         err = st.session_state.init_error
