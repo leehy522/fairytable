@@ -15,25 +15,30 @@ permissions:
 
 jobs:
   gemini:
-    # 댓글에 @gemini-cli 가 포함되어 있거나, 이슈가 새로 열렸을 때만 실행
     if: |
       github.event_name == 'issues' ||
       contains(github.event.comment.body, '@gemini-cli')
     runs-on: ubuntu-latest
     env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_CLI_TRUST_WORKSPACE: "true"
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Trust workspace directory
-        run: |
-          mkdir -p ~/.gemini
-          echo '{"'"$GITHUB_WORKSPACE"'": "TRUST_FOLDER"}' > ~/.gemini/trustedFolders.json
-
-      - name: Run Gemini CLI
-        uses: google-github-actions/run-gemini-cli@v0
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
-          prompt: |
-            ${{ github.event.comment.body || github.event.issue.body }}
+          node-version: "22"
+
+      - name: Install Gemini CLI
+        run: npm install -g @google/gemini-cli@latest
+
+      - name: Run Gemini CLI and post comment
+        env:
+          USER_PROMPT: ${{ github.event.comment.body || github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          RESPONSE=$(gemini --skip-trust -p "$USER_PROMPT")
+          gh issue comment "$ISSUE_NUMBER" --body "$RESPONSE"
