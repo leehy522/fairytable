@@ -37,8 +37,19 @@ jobs:
 
       - name: Run Gemini CLI and post comment
         env:
-          USER_PROMPT: ${{ github.event.comment.body || github.event.issue.body }}
+          USER_PROMPT: ${{ github.event.comment.body || github.event.issue.body || github.event.issue.title }}
           ISSUE_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
         run: |
-          RESPONSE=$(gemini --skip-trust -p "$USER_PROMPT")
+          if [ -z "$USER_PROMPT" ]; then
+            echo "프롬프트가 비어 있습니다. 실행을 건너뜁니다."
+            exit 0
+          fi
+
+          RESPONSE=$(printf '%s' "$USER_PROMPT" | gemini --skip-trust)
+
+          if [ -z "$RESPONSE" ]; then
+            echo "Gemini 응답이 비어 있습니다."
+            exit 1
+          fi
+
           gh issue comment "$ISSUE_NUMBER" --body "$RESPONSE"
