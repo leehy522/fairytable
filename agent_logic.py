@@ -135,7 +135,7 @@ def get_chat_session(api_key: str = None):
 
     return st.session_state.get("gemini_chat_session")
 
-# 139번 줄
+
 def analyze_order_data(api_key: str, user_prompt: str, image=None) -> str:
     """사용자 질문 의도에 따라 네이버 검색광고 도구 바인딩 여부를 결정하여 처리"""
     if st.session_state.get("init_error"):
@@ -189,13 +189,24 @@ def analyze_order_data(api_key: str, user_prompt: str, image=None) -> str:
             f"{live_sheet_data}"
         )
 
+    message_content = user_prompt
+    if image is not None:
+        if hasattr(image, "getvalue"):
+            mime = getattr(image, "type", None) or "image/png"
+            message_content = [
+                user_prompt,
+                types.Part.from_bytes(data=image.getvalue(), mime_type=mime),
+            ]
+        else:
+            message_content = [user_prompt, image]
+
     max_retries = 3
     wait_time = 2
 
     for attempt in range(max_retries):
         try:
             response = chat_session.send_message(
-                user_prompt,
+                message_content,
                 config=types.GenerateContentConfig(
                     system_instruction=dynamic_system_instruction,
                     tools=tools_to_use,
