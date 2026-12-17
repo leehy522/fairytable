@@ -4,7 +4,6 @@ import requests
 import streamlit as st
 from auth import check_password
 
-# 1. 페이지 설정 및 보안 (최상단)
 try:
     st.set_page_config(page_title="나라장터 입찰분석", page_icon="🏛️", layout="wide")
 except Exception:
@@ -13,7 +12,6 @@ except Exception:
 if not check_password():
     st.stop()
 
-# ── API 설정 ──────────────────────────────────────────────
 _AUTH_KEY = st.secrets["NARA_API_KEY"]
 
 _BID_URLS = {
@@ -44,7 +42,24 @@ def _fetch_items(url_map: dict, keyword: str, start_dt: str,
             res = requests.get(url, params=params, timeout=15)
 
             if res.status_code == 200:
-                raw = res.json().get("response", {}).get("body", {}).get("items", [])
+                try:
+                    res_json = res.json()
+                except Exception as json_err:
+                    st.warning(f"[{category}] JSON 파싱 오류: {json_err}, 응답 내용: {res.text[:200]}")
+                    continue
+
+                response_obj = res_json.get("response", {})
+                header = response_obj.get("header", {})
+                result_code = header.get("resultCode")
+
+                if result_code and result_code != "00":
+                    result_msg = header.get("resultMsg", "알 수 없는 오류")
+                    st.warning(f"[{category}] API 오류 코드: {result_code} ({result_msg})")
+                    continue
+
+                body = response_obj.get("body", {})
+                raw = body.get("items", [])
+                
                 if isinstance(raw, dict):
                     items = [raw]
                 elif isinstance(raw, list):
@@ -55,12 +70,11 @@ def _fetch_items(url_map: dict, keyword: str, start_dt: str,
                     item["구분"] = category
                 results.extend(items)
             else:
-                st.warning(f"[{category}] HTTP 오류: {res.status_code}")
+                st.warning(f"[{category}] HTTP 오류: {res.status_code} - {res.text[:200]}")
         except Exception as e:
-            st.warning(f"[{category}] API 오류: {e}")
+            st.warning(f"[{category}] API 예외 발생: {e}")
     return results
 
-# ── 탭 1: 입찰 공고 ───────────────────────────────────────
 def _tab_bid_notice(keyword: str, start_dt: str, end_dt: str, rows: int) -> None:
     if not st.button("🚀 검색 시작", key="btn_bid"):
         return
@@ -69,7 +83,7 @@ def _tab_bid_notice(keyword: str, start_dt: str, end_dt: str, rows: int) -> None
         all_items = _fetch_items(_BID_URLS, keyword, start_dt, end_dt, rows)
 
     if not all_items:
-        st.warning(f"🔍 '{keyword}' 관련 공고가 물품/용역 모두에 없습니다.")
+        st.warning(f"🔍 '{keyword}' 관련 공고가 물품/용역 모두에 없습니다. (API 키 상태, 날짜 범위, 키워드를 확인해주세요)")
         return
 
     df = pd.DataFrame(all_items)
@@ -84,14 +98,14 @@ def _tab_bid_notice(keyword: str, start_dt: str, end_dt: str, rows: int) -> None
     raw_df = df[list(valid_cols.keys())].rename(columns=valid_cols)
 
     display_df = raw_df.copy()
-    if keyword.strip():
+    if keyword.strip() and "공고명" in display_df.columns:
         or_pattern = '|'.join(keyword.split())
         display_df = display_df[display_df["공고명"].str.contains(or_pattern, na=False, regex=True)]
 
     st.success(f"✅ 필터링 완료: 총 {len(display_df)}건의 정확한 공고를 찾았습니다.")
     
-    df_thng = display_df[display_df["구분"] == "물품"]
-    df_serv = display_df[display_df["구분"] == "용역"]
+    df_thng = display_df[display_df["구분"] == "물품"] if "구분" in display_df.columns else pd.DataFrame()
+    df_serv = display_df[display_df["구분"] == "용역"] if "구분" in display_df.columns else pd.DataFrame()
 
     st.subheader(f"📦 물품 공고 ({len(df_thng)}건)")
     st.dataframe(df_thng, use_container_width=True, hide_index=True, column_config={"상세링크": st.column_config.LinkColumn("상세링크", display_text="링크가기 🔗")})
@@ -99,7 +113,6 @@ def _tab_bid_notice(keyword: str, start_dt: str, end_dt: str, rows: int) -> None
     st.subheader(f"🛠️ 용역 공고 ({len(df_serv)}건)")
     st.dataframe(df_serv, use_container_width=True, hide_index=True, column_config={"상세링크": st.column_config.LinkColumn("상세링크", display_text="링크가기 🔗")})
 
-# ── 탭 2: 낙찰 결과 ───────────────────────────────────────
 def _tab_award_result(keyword: str, start_dt: str, end_dt: str, rows: int) -> None:
     if not st.button("📊 최근 낙찰 데이터 분석", key="btn_award"):
         return
@@ -108,12 +121,11 @@ def _tab_award_result(keyword: str, start_dt: str, end_dt: str, rows: int) -> No
         all_results = _fetch_items(_RESULT_URLS, keyword, start_dt, end_dt, rows)
 
     if not all_results:
-        st.warning(f"🔍 '{keyword}' 관련 최근 낙찰 결과가 없습니다.")
+        st.warning(f"🔍 '{keyword}' 관련 최근 낙찰 결과가 없습니다. (API 키 상태, 날짜 범위, 키워드를 확인해주세요)")
         return
 
     df_res = pd.DataFrame(all_results)
     
-    # 누락되었던 필수 데이터 컬럼 복구
     res_cols = {
         "구분": "구분",
         "bidNtceNo": "공고번호",
@@ -129,18 +141,22 @@ def _tab_award_result(keyword: str, start_dt: str, end_dt: str, rows: int) -> No
         if col_key not in df_res.columns:
             df_res[col_key] = None
 
-    df_res["bidNtceUrl"] = "https://www.g2b.go.kr"
+    if "bidNtceUrl" in df_res.columns:
+        df_res["bidNtceUrl"] = df_res["bidNtceUrl"].fillna("https://www.g2b.go.kr")
+    else:
+        df_res["bidNtceUrl"] = "https://www.g2b.go.kr"
+        
     raw_df_res = df_res[list(res_cols.keys())].rename(columns=res_cols)
 
     display_df = raw_df_res.copy()
-    if keyword.strip():
+    if keyword.strip() and "공고명" in display_df.columns:
         or_pattern = '|'.join(keyword.split())
         display_df = display_df[display_df["공고명"].str.contains(or_pattern, na=False, regex=True)]
 
     st.success(f"✅ 필터링 완료: 총 {len(display_df)}건의 정확한 낙찰 데이터를 분석했습니다.")
     
-    df_thng = display_df[display_df["구분"] == "물품"]
-    df_serv = display_df[display_df["구분"] == "용역"]
+    df_thng = display_df[display_df["구분"] == "물품"] if "구분" in display_df.columns else pd.DataFrame()
+    df_serv = display_df[display_df["구분"] == "용역"] if "구분" in display_df.columns else pd.DataFrame()
 
     col_config = {
         "💰 투찰금액(원)": st.column_config.NumberColumn("💰 투찰금액(원)", format="%d"),
@@ -154,7 +170,6 @@ def _tab_award_result(keyword: str, start_dt: str, end_dt: str, rows: int) -> No
     st.subheader(f"🛠️ 용역 낙찰 결과 ({len(df_serv)}건)")
     st.dataframe(df_serv, use_container_width=True, hide_index=True, column_config=col_config)
 
-# ── 메인 UI 실행부 (render 래퍼 제거) ────────────────────────
 st.title("🏛️ 나라장터 통합 정보 센터 (v1.7)")
 st.info("💡 하나의 인증키로 입찰 공고와 낙찰 결과를 모두 조회합니다.")
 
