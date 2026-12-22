@@ -23,7 +23,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install ruff
-        run: pip install --quiet "ruff>=0.8.0"
+        run: pip install --quiet "ruff~=0.8.0"
 
       - name: Run syntax check (compileall)
         id: syntax
@@ -31,7 +31,7 @@ jobs:
         run: |
           echo "### 1. 파이썬 문법 검사 (compileall)" >> "$GITHUB_STEP_SUMMARY"
           set +e
-          OUTPUT=$(python -m compileall -q -x "/(\.venv|\.git)/" . 2>&1)
+          OUTPUT=$(python -m compileall -q -x "(\.venv|\.git)" . 2>&1)
           STATUS=$?
           set -e
           if [ $STATUS -eq 0 ]; then
@@ -106,7 +106,10 @@ jobs:
           if [ -f syntax_errors.txt ]; then
             echo "### 문법 오류 (compileall)" >> issue_body.md
             echo '```' >> issue_body.md
-            cat syntax_errors.txt >> issue_body.md
+            head -n 50 syntax_errors.txt >> issue_body.md
+            if [ "$(wc -l < syntax_errors.txt)" -gt 50 ]; then
+              echo "... (일부 생략됨, Actions 상세 로그 참조)" >> issue_body.md
+            fi
             echo '```' >> issue_body.md
             echo "" >> issue_body.md
           fi
@@ -114,7 +117,10 @@ jobs:
           if [ -f lint_errors.txt ]; then
             echo "### 잠재 오류 (ruff)" >> issue_body.md
             echo '```' >> issue_body.md
-            cat lint_errors.txt >> issue_body.md
+            head -n 50 lint_errors.txt >> issue_body.md
+            if [ "$(wc -l < lint_errors.txt)" -gt 50 ]; then
+              echo "... (일부 생략됨, Actions 상세 로그 참조)" >> issue_body.md
+            fi
             echo '```' >> issue_body.md
             echo "" >> issue_body.md
           fi
@@ -123,7 +129,7 @@ jobs:
 
           EXISTING_ISSUE=$(gh issue list \
             --state open \
-            --search "[주간 코드 점검] in:title" \
+            --search "\"주간 코드 점검\" in:title" \
             --json number \
             --jq '.[0].number // empty')
 
@@ -134,3 +140,19 @@ jobs:
           fi
 
           exit 1
+
+      - name: Auto-close existing issue if all checks pass
+        if: steps.syntax.outputs.has_error != 'true' && steps.lint.outputs.has_error != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          EXISTING_ISSUE=$(gh issue list \
+            --state open \
+            --search "\"주간 코드 점검\" in:title" \
+            --json number \
+            --jq '.[0].number // empty')
+
+          if [ -n "$EXISTING_ISSUE" ]; then
+            gh issue comment "$EXISTING_ISSUE" --body "✅ 이번 주간 점검에서 모든 검사가 통과되어 이슈를 자동으로 닫습니다."
+            gh issue close "$EXISTING_ISSUE"
+          fi
