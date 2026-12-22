@@ -11,11 +11,11 @@ def _parse_file(path: Path) -> ast.AST:
 
 
 def _get_func_signatures(path: Path) -> dict[str, dict]:
-    """파일 안의 함수 정의와 허용 인자(위치/키워드)를 추출"""
+    """파일 최상위 함수 정의와 허용 인자(위치/키워드)를 추출"""
     tree = _parse_file(path)
     sigs = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef):
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             args = [a.arg for a in node.args.posonlyargs + node.args.args]
             kwonly = [a.arg for a in node.args.kwonlyargs]
             sigs[node.name] = {
@@ -78,17 +78,26 @@ def test_app_calls_match_agent_logic_signatures():
 
 def test_local_imports_exist():
     """로컬 모듈 import가 실제 저장소 파일로 존재하는지 검증"""
-    local_modules = {p.stem for p in ROOT.glob("*.py")}
+    known_local = {"auth", "agent_logic", "sheet_data", "naver_ads_client"}
+    py_files = (
+        list(ROOT.glob("*.py"))
+        + list((ROOT / "pages").glob("*.py"))
+        + list((ROOT / "scripts").glob("*.py"))
+    )
     errors = []
-    known_local = {"auth", "agent_logic", "sheet_data", "naver_ads_client"} & local_modules
 
-    for py_file in list(ROOT.glob("*.py")) + list((ROOT / "pages").glob("*.py")) + list((ROOT / "scripts").glob("*.py")):
+    for py_file in py_files:
         tree = _parse_file(py_file)
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 top = node.module.split(".")[0]
                 if top in known_local and not (ROOT / f"{top}.py").exists():
                     errors.append(f"{py_file.name}:{node.lineno} - 로컬 모듈 '{top}.py' 없음")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    if top in known_local and not (ROOT / f"{top}.py").exists():
+                        errors.append(f"{py_file.name}:{node.lineno} - 로컬 모듈 '{top}.py' 없음")
 
     assert not errors, "\n".join(errors)
 
@@ -107,6 +116,7 @@ def test_xlsxwriter_in_requirements():
         for line in req_path.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.strip().startswith("#")
     ]
-    assert any(line == "xlsxwriter" or line.startswith(("xlsxwriter=", "xlsxwriter>", "xlsxwriter<", "xlsxwriter~")) for line in lines), (
-        "requirements.txt에 xlsxwriter가 누락되었거나 주석 처리되어 있습니다."
-    )
+    assert any(
+        line == "xlsxwriter" or line.startswith(("xlsxwriter=", "xlsxwriter>", "xlsxwriter<", "xlsxwriter~"))
+        for line in lines
+    ), "requirements.txt에 xlsxwriter가 누락되었거나 주석 처리되어 있습니다."
