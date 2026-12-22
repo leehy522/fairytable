@@ -1,0 +1,109 @@
+name: Weekly Code Check
+
+on:
+  schedule:
+    # 매주 월요일 오전 9시 (KST) = UTC 00:00
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  code-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ruff
+        run: pip install --quiet ruff
+
+      - name: Run syntax check (py_compile)
+        id: syntax
+        continue-on-error: true
+        run: |
+          echo "### 1. 파이썬 문법 검사 (py_compile)" >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          OUTPUT=$(find . -name "*.py" -not -path "./.venv/*" -print0 | xargs -0 python -m py_compile 2>&1)
+          STATUS=$?
+          set -e
+          if [ $STATUS -eq 0 ]; then
+            echo "- ✅ 모든 파이썬 파일 문법 통과" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- ❌ 문법 오류 발견" >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n%s\n```\n' "$OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+            echo "has_error=true" >> "$GITHUB_OUTPUT"
+            echo "$OUTPUT" > syntax_errors.txt
+          fi
+
+      - name: Run critical bug check (ruff)
+        id: lint
+        continue-on-error: true
+        run: |
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### 2. 잠재 오류 검사 (ruff)" >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          OUTPUT=$(ruff check --select=E9,F63,F7,F82 . 2>&1)
+          STATUS=$?
+          set -e
+          if [ $STATUS -eq 0 ]; then
+            echo "- ✅ 치명적 오류(정의 누락, 잘못된 구문 등) 없음" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- ❌ 수정이 필요한 잠재 오류 발견" >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n%s\n```\n' "$OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+            echo "has_error=true" >> "$GITHUB_OUTPUT"
+            echo "$OUTPUT" > lint_errors.txt
+          fi
+
+      - name: Run cleanup warnings (unused imports/vars)
+        continue-on-error: true
+        run: |
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### 3. 정리 참고 (미사용 import/변수)" >> "$GITHUB_STEP_SUMMARY"
+          WARNINGS=$(ruff check --select=F401,F841 --exit-zero . 2>&1)
+          if [ -z "$WARNINGS" ] || echo "$WARNINGS" | grep -q "All checks passed"; then
+            echo "- ✅ 깔끔합니다." >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '\n<details><summary>상세 보기</summary>\n\n```\n%s\n```\n</details>\n' "$WARNINGS" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Check duplicate test.py or missing xlsxwriter
+        continue-on-error: true
+        run: |
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### 4. 설정 기본 점검" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "pages/test.py" ]; then
+            echo "- ⚠️ pages/test.py 파일이 다시 존재합니다." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- ✅ pages/test.py 중복 파일 없음" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if grep -qi "xlsxwriter" requirements.txt 2>/dev/null; then
+            echo "- ✅ requirements.txt에 xlsxwriter 포함됨" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- ⚠️ requirements.txt에 xlsxwriter 누락됨" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Open GitHub Issue on error
+        if: steps.syntax.outputs.has_error == 'true' || steps.lint.outputs.has_error == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DATE=$(TZ=Asia/Seoul date +"%Y-%m-%d")
+          BODY="자동 주간 코드 점검에서 수정이 필요한 오류가 발견되었습니다.\n\n"
+          if [ -f syntax_errors.txt ]; then
+            BODY="${BODY}### 문법 오류 (py_compile)\n\`\`\`\n$(cat syntax_errors.txt)\n\`\`\`\n\n"
+          fi
+          if [ -f lint_errors.txt ]; then
+            BODY="${BODY}### 잠재 오류 (ruff)\n\`\`\`\n$(cat lint_errors.txt)\n\`\`\`\n\n"
+          fi
+          BODY="${BODY}상세 결과: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          printf "%b" "$BODY" | gh issue create \
+            --title "⚠️ [주간 코드 점검] 오류 발견 (${DATE})" \
+            --body-file -
