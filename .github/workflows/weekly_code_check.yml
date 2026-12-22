@@ -23,15 +23,15 @@ jobs:
           python-version: "3.11"
 
       - name: Install ruff
-        run: pip install --quiet ruff
+        run: pip install --quiet "ruff>=0.8.0"
 
-      - name: Run syntax check (py_compile)
+      - name: Run syntax check (compileall)
         id: syntax
         continue-on-error: true
         run: |
-          echo "### 1. 파이썬 문법 검사 (py_compile)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### 1. 파이썬 문법 검사 (compileall)" >> "$GITHUB_STEP_SUMMARY"
           set +e
-          OUTPUT=$(find . -name "*.py" -not -path "./.venv/*" -print0 | xargs -0 python -m py_compile 2>&1)
+          OUTPUT=$(python -m compileall -q -x "/(\.venv|\.git)/" . 2>&1)
           STATUS=$?
           set -e
           if [ $STATUS -eq 0 ]; then
@@ -40,7 +40,7 @@ jobs:
             echo "- ❌ 문법 오류 발견" >> "$GITHUB_STEP_SUMMARY"
             printf '\n```\n%s\n```\n' "$OUTPUT" >> "$GITHUB_STEP_SUMMARY"
             echo "has_error=true" >> "$GITHUB_OUTPUT"
-            echo "$OUTPUT" > syntax_errors.txt
+            printf '%s\n' "$OUTPUT" > syntax_errors.txt
           fi
 
       - name: Run critical bug check (ruff)
@@ -59,7 +59,7 @@ jobs:
             echo "- ❌ 수정이 필요한 잠재 오류 발견" >> "$GITHUB_STEP_SUMMARY"
             printf '\n```\n%s\n```\n' "$OUTPUT" >> "$GITHUB_STEP_SUMMARY"
             echo "has_error=true" >> "$GITHUB_OUTPUT"
-            echo "$OUTPUT" > lint_errors.txt
+            printf '%s\n' "$OUTPUT" > lint_errors.txt
           fi
 
       - name: Run cleanup warnings (unused imports/vars)
@@ -74,7 +74,7 @@ jobs:
             printf '\n<details><summary>상세 보기</summary>\n\n```\n%s\n```\n</details>\n' "$WARNINGS" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Check duplicate test.py or missing xlsxwriter
+      - name: Check duplicate test.py and xlsxwriter
         continue-on-error: true
         run: |
           echo "" >> "$GITHUB_STEP_SUMMARY"
@@ -84,26 +84,53 @@ jobs:
           else
             echo "- ✅ pages/test.py 중복 파일 없음" >> "$GITHUB_STEP_SUMMARY"
           fi
-          if grep -qi "xlsxwriter" requirements.txt 2>/dev/null; then
+          if [ -f "requirements.txt" ] && grep -E -i '^[[:space:]]*xlsxwriter([[:space:]]|$|[=<>!~])' requirements.txt > /dev/null; then
             echo "- ✅ requirements.txt에 xlsxwriter 포함됨" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "- ⚠️ requirements.txt에 xlsxwriter 누락됨" >> "$GITHUB_STEP_SUMMARY"
+            echo "- ⚠️ requirements.txt에 xlsxwriter 누락됨 (또는 주석 처리됨)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Open GitHub Issue on error
+      - name: Report error via GitHub Issue and fail workflow
         if: steps.syntax.outputs.has_error == 'true' || steps.lint.outputs.has_error == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           DATE=$(TZ=Asia/Seoul date +"%Y-%m-%d")
-          BODY="자동 주간 코드 점검에서 수정이 필요한 오류가 발견되었습니다.\n\n"
+          TITLE="⚠️ [주간 코드 점검] 오류 발견 (${DATE})"
+
+          cat << 'EOF' > issue_body.md
+          자동 주간 코드 점검에서 수정이 필요한 오류가 발견되었습니다.
+
+          EOF
+
           if [ -f syntax_errors.txt ]; then
-            BODY="${BODY}### 문법 오류 (py_compile)\n\`\`\`\n$(cat syntax_errors.txt)\n\`\`\`\n\n"
+            echo "### 문법 오류 (compileall)" >> issue_body.md
+            echo '```' >> issue_body.md
+            cat syntax_errors.txt >> issue_body.md
+            echo '```' >> issue_body.md
+            echo "" >> issue_body.md
           fi
+
           if [ -f lint_errors.txt ]; then
-            BODY="${BODY}### 잠재 오류 (ruff)\n\`\`\`\n$(cat lint_errors.txt)\n\`\`\`\n\n"
+            echo "### 잠재 오류 (ruff)" >> issue_body.md
+            echo '```' >> issue_body.md
+            cat lint_errors.txt >> issue_body.md
+            echo '```' >> issue_body.md
+            echo "" >> issue_body.md
           fi
-          BODY="${BODY}상세 결과: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          printf "%b" "$BODY" | gh issue create \
-            --title "⚠️ [주간 코드 점검] 오류 발견 (${DATE})" \
-            --body-file -
+
+          echo "상세 결과: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >> issue_body.md
+
+          EXISTING_ISSUE=$(gh issue list \
+            --state open \
+            --search "[주간 코드 점검] in:title" \
+            --json number \
+            --jq '.[0].number // empty')
+
+          if [ -n "$EXISTING_ISSUE" ]; then
+            gh issue comment "$EXISTING_ISSUE" --body-file issue_body.md
+          else
+            gh issue create --title "$TITLE" --body-file issue_body.md
+          fi
+
+          exit 1
