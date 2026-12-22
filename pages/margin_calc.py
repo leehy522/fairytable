@@ -63,7 +63,7 @@ def show_margin_calc():
         e_output = st.data_editor(edit_df, use_container_width=True, key="v42_sync")
         p_map = e_output['적용납품가'].to_dict()
 
-        # 5. 분석 로직 (V4.1 리스크 및 수익 하한선 유지)
+        # 5. 분석 로직 (V4.1 리스크 및 수익 하한선 유지 + 마진율 산출)
         def calc_logic(row):
             try:
                 sku = row[sku_col]
@@ -90,20 +90,22 @@ def show_margin_calc():
                 min_roll_profit_goal = 20000 
                 rec_p = round(max(mfg_cost / 0.8, mfg_cost + (min_roll_profit_goal / b_per_r)), 0)
                 
-                roll_profit = (applied_p - mfg_cost) * b_per_r
+                unit_profit = applied_p - mfg_cost
+                margin_rate = round((unit_profit / applied_p * 100), 1) if applied_p > 0 else 0.0
+                roll_profit = unit_profit * b_per_r
                 
                 status = "✅ 정상"
                 if roll_profit < 17000: status = "🚨 적자위험"
                 elif roll_profit < 20000: status = "⚠️ 수익주의"
                 elif roll_profit > 60000: status = "💰 고마진"
 
-                return pd.Series([sku, row.get('상품명',''), f"{roll_weight:.2f}kg", mfg_cost, applied_p, rec_p, (applied_p - mfg_cost), roll_profit, status],
-                                 index=['SKU ID', '상품명', '롤무게', '제조원가', '적용납품가', '추천납품가', '상품당수익', '롤당수익', '방어선'])
+                return pd.Series([sku, row.get('상품명',''), f"{roll_weight:.2f}kg", mfg_cost, applied_p, rec_p, unit_profit, margin_rate, roll_profit, status],
+                                 index=['SKU ID', '상품명', '롤무게', '제조원가', '적용납품가', '추천납품가', '상품당수익', '마진율', '롤당수익', '방어선'])
             except:
-                return pd.Series([sku, '오류', '0kg', 0, 0, 0, 0, 0, '오류'], index=['SKU ID', '상품명', '롤무게', '제조원가', '적용납품가', '추천납품가', '상품당수익', '롤당수익', '방어선'])
+                return pd.Series([sku, '오류', '0kg', 0, 0, 0, 0, 0.0, 0, '오류'], index=['SKU ID', '상품명', '롤무게', '제조원가', '적용납품가', '추천납품가', '상품당수익', '마진율', '롤당수익', '방어선'])
 
         # ---------------------------------------------------------
-        # [신규] 6. 고마진 우선순위 정렬 및 출력
+        # 6. 고마진 우선순위 정렬 및 출력
         # ---------------------------------------------------------
         df_res = df_p.apply(calc_logic, axis=1)
         
@@ -115,6 +117,7 @@ def show_margin_calc():
         df_disp = df_res.copy()
         for c in ['제조원가', '적용납품가', '추천납품가', '상품당수익', '롤당수익']:
             df_disp[c] = df_disp[c].apply(lambda x: f"{int(x):,}원")
+        df_disp['마진율'] = df_disp['마진율'].apply(lambda x: f"{x:.1f}%")
 
         def highlight_status(v):
             if '🚨' in str(v): return 'color: red; font-weight: bold;'
