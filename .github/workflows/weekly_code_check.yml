@@ -22,8 +22,8 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install ruff
-        run: pip install --quiet "ruff~=0.8.0"
+      - name: Install check tools
+        run: pip install --quiet "ruff~=0.8.0" "pytest~=8.3.0" "pyyaml~=6.0"
 
       - name: Run syntax check (compileall)
         id: syntax
@@ -62,11 +62,30 @@ jobs:
             printf '%s\n' "$OUTPUT" > lint_errors.txt
           fi
 
+      - name: Run smoke & YAML tests (pytest)
+        id: smoke
+        continue-on-error: true
+        run: |
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### 3. 스모크 & YAML·인자 규격 테스트 (pytest)" >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          OUTPUT=$(pytest -q tests/smoke_test.py 2>&1)
+          STATUS=$?
+          set -e
+          if [ $STATUS -eq 0 ]; then
+            echo "- ✅ YAML 문법, 함수 인자 규격, 로컬 모듈, 필수 설정 모두 통과" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- ❌ 스모크 테스트 실패" >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n%s\n```\n' "$OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+            echo "has_error=true" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "$OUTPUT" > smoke_errors.txt
+          fi
+
       - name: Run cleanup warnings (unused imports/vars)
         continue-on-error: true
         run: |
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "### 3. 정리 참고 (미사용 import/변수)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### 4. 정리 참고 (미사용 import/변수)" >> "$GITHUB_STEP_SUMMARY"
           WARNINGS=$(ruff check --select=F401,F841 --exit-zero . 2>&1)
           if [ -z "$WARNINGS" ] || echo "$WARNINGS" | grep -q "All checks passed"; then
             echo "- ✅ 깔끔합니다." >> "$GITHUB_STEP_SUMMARY"
@@ -74,24 +93,8 @@ jobs:
             printf '\n<details><summary>상세 보기</summary>\n\n```\n%s\n```\n</details>\n' "$WARNINGS" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Check duplicate test.py and xlsxwriter
-        continue-on-error: true
-        run: |
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "### 4. 설정 기본 점검" >> "$GITHUB_STEP_SUMMARY"
-          if [ -f "pages/test.py" ]; then
-            echo "- ⚠️ pages/test.py 파일이 다시 존재합니다." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "- ✅ pages/test.py 중복 파일 없음" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ -f "requirements.txt" ] && grep -E -i '^[[:space:]]*xlsxwriter([[:space:]]|$|[=<>!~])' requirements.txt > /dev/null; then
-            echo "- ✅ requirements.txt에 xlsxwriter 포함됨" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "- ⚠️ requirements.txt에 xlsxwriter 누락됨 (또는 주석 처리됨)" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Report error via GitHub Issue and fail workflow
-        if: steps.syntax.outputs.has_error == 'true' || steps.lint.outputs.has_error == 'true'
+        if: steps.syntax.outputs.has_error == 'true' || steps.lint.outputs.has_error == 'true' || steps.smoke.outputs.has_error == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -103,27 +106,20 @@ jobs:
 
           EOF
 
-          if [ -f syntax_errors.txt ]; then
-            echo "### 문법 오류 (compileall)" >> issue_body.md
-            echo '```' >> issue_body.md
-            head -n 50 syntax_errors.txt >> issue_body.md
-            if [ "$(wc -l < syntax_errors.txt)" -gt 50 ]; then
-              echo "... (일부 생략됨, Actions 상세 로그 참조)" >> issue_body.md
+          for pair in "syntax_errors.txt:문법 오류 (compileall)" "lint_errors.txt:잠재 오류 (ruff)" "smoke_errors.txt:스모크 테스트 실패 (pytest)"; do
+            FILE="${pair%%:*}"
+            LABEL="${pair#*:}"
+            if [ -f "$FILE" ]; then
+              echo "### ${LABEL}" >> issue_body.md
+              echo '```' >> issue_body.md
+              head -n 50 "$FILE" >> issue_body.md
+              if [ "$(wc -l < "$FILE")" -gt 50 ]; then
+                echo "... (일부 생략됨, Actions 상세 로그 참조)" >> issue_body.md
+              fi
+              echo '```' >> issue_body.md
+              echo "" >> issue_body.md
             fi
-            echo '```' >> issue_body.md
-            echo "" >> issue_body.md
-          fi
-
-          if [ -f lint_errors.txt ]; then
-            echo "### 잠재 오류 (ruff)" >> issue_body.md
-            echo '```' >> issue_body.md
-            head -n 50 lint_errors.txt >> issue_body.md
-            if [ "$(wc -l < lint_errors.txt)" -gt 50 ]; then
-              echo "... (일부 생략됨, Actions 상세 로그 참조)" >> issue_body.md
-            fi
-            echo '```' >> issue_body.md
-            echo "" >> issue_body.md
-          fi
+          done
 
           echo "상세 결과: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >> issue_body.md
 
@@ -142,7 +138,7 @@ jobs:
           exit 1
 
       - name: Auto-close existing issue if all checks pass
-        if: steps.syntax.outputs.has_error != 'true' && steps.lint.outputs.has_error != 'true'
+        if: steps.syntax.outputs.has_error != 'true' && steps.lint.outputs.has_error != 'true' && steps.smoke.outputs.has_error != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
