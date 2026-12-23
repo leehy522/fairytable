@@ -16,10 +16,10 @@ permissions:
 jobs:
   gemini:
     if: |
-      github.actor != 'github-actions[bot]' &&
+      !endsWith(github.actor, '[bot]') &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), (github.event.comment.author_association || github.event.issue.author_association)) &&
       (
-        (github.event_name == 'issues' && !contains(github.event.issue.title, '주간 코드 점검') && contains(github.event.issue.body, '@sujin')) ||
+        (github.event_name == 'issues' && !contains(github.event.issue.title, '주간 코드 점검') && (contains(github.event.issue.title, '@sujin') || contains(github.event.issue.body, '@sujin'))) ||
         (github.event_name != 'issues' && contains(github.event.comment.body, '@sujin'))
       )
     runs-on: ubuntu-latest
@@ -58,18 +58,18 @@ jobs:
             exit 0
           fi
 
-          # 최근 댓글 5개만 가져와 4,000자로 제한 (토큰 폭증 방지)
+          # 최근 댓글 5개만 가져오고 jq 안에서 4,000자 제한 (한글 UTF-8 깨짐 방지)
           HISTORY=$(gh issue view "$ISSUE_NUMBER" --comments --json title,body,comments \
-            --jq '"[제목] \(.title)\n[본문] \(.body)\n\n[최근 대화]\n" + (.comments | .[:-1] | .[-5:] | map("- \(.author.login): \(.body)") | join("\n"))' \
-            2>/dev/null | head -c 4000 || echo "")
+            --jq '("[제목] \(.title)\n[본문] \(.body // "")\n\n[최근 대화]\n" + ((.comments // []) | .[:-1] | .[-5:] | map("- \(.author.login): \(.body)") | join("\n"))) | .[0:4000]' \
+            2>/dev/null || echo "")
 
           FULL_PROMPT="${HISTORY}
 
           [현재 요청]
           ${USER_PROMPT}"
 
-          printf '%s' "$FULL_PROMPT" | gemini -m "$GEMINI_MODEL" --skip-trust > response.txt
-          RESPONSE=$(cat response.txt)
+          # git status 오염 방지를 위해 응답 파일은 /tmp 아래에 저장
+          printf '%s' "$FULL_PROMPT" | gemini -m "$GEMINI_MODEL" --skip-trust > /tmp/response.txt
 
           if [ -n "$(git status --porcelain)" ]; then
             BRANCH_NAME="gemini/issue-${ISSUE_NUMBER}-$(date +%s)"
@@ -82,20 +82,20 @@ jobs:
               echo "Ref #${ISSUE_NUMBER}"
               echo ""
               echo "### 작업 요약"
-              cat response.txt
-            } > pr_body.md
+              cat /tmp/response.txt
+            } > /tmp/pr_body.md
 
             PR_URL=$(gh pr create \
               --base develop \
               --head "$BRANCH_NAME" \
               --title "[Gemini] Issue #${ISSUE_NUMBER} 수정 제안" \
-              --body-file pr_body.md)
+              --body-file /tmp/pr_body.md)
 
             gh issue comment "$ISSUE_NUMBER" --body "요청하신 코드 수정을 완료하고 PR을 생성했습니다: ${PR_URL}"
           else
-            if [ -z "$RESPONSE" ]; then
+            if [ ! -s /tmp/response.txt ]; then
               echo "Gemini 응답이 비어 있습니다."
               exit 1
             fi
-            gh issue comment "$ISSUE_NUMBER" --body-file response.txt
+            gh issue comment "$ISSUE_NUMBER" --body-file /tmp/response.txt
           fi
