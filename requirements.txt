@@ -14,3 +14,4 @@ plotly
 gspread
 google-auth
 xlsxwriter
+msoffcrypto-tool>=5.4.0
