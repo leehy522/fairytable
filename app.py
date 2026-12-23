@@ -47,7 +47,7 @@ MENU_MAP = {
 
 # 5. 간소화된 사이드바 렌더링 (보안 상태 표시)
 st.sidebar.title("🚀 요정비닐 관리자")
-st.sidebar.markdown(f"**접속자:** 관리자")
+st.sidebar.markdown("**접속자:** 관리자")
 st.sidebar.divider()
 
 st.sidebar.success("🔑 시크릿 보안 인증 완료\n(API 키 & 깃허브 토큰 연동됨)")
@@ -62,11 +62,12 @@ if st.sidebar.button("🔒 시스템 로그아웃"):
 
 # 6. 동적 페이지 로딩 함수
 def load_page(file_name):
-    if not file_name: return
-    
+    if not file_name:
+        return
+
     base_dir = os.path.dirname(os.path.abspath(__file__))
     file_path = os.path.join(base_dir, "pages", file_name)
-    
+
     try:
         spec = importlib.util.spec_from_file_location("page_module", file_path)
         page_module = importlib.util.module_from_spec(spec)
@@ -78,7 +79,7 @@ def load_page(file_name):
 if selection == "🏠 홈":
     st.title("🚀 요정비닐 통합 관리 대시보드")
     st.success("✅ 시스템 인증이 완료되었습니다. 안전한 업무 환경입니다.")
-    
+
     col1, col2 = st.columns(2)
     with col1:
         st.info("💡 **안내**\n좌측 사이드바에서 원하는 업무 메뉴를 선택하십시오. 각 메뉴는 독립된 모듈로 작동합니다.")
@@ -89,7 +90,7 @@ elif selection == "🤖 AI 시스템 아키텍트":
     st.title("🤖 요정비닐 AI 시스템 아키텍트")
     st.caption("수정할 타겟 파일을 선택하고, 이미지 및 요구사항을 입력하여 정밀 설계 후 GitHub PR로 상신합니다.")
 
-    # 수정 대상 파일 직접 선택 UI (멀티셀렉트 또는 셀렉트박스)
+    # 수정 대상 파일 직접 선택 UI (멀티셀렉트)
     target_files_options = [
         "app.py",
         "agent_logic.py",
@@ -99,20 +100,21 @@ elif selection == "🤖 AI 시스템 아키텍트":
         "pages/cost_simulator.py",
         "pages/invoice.py",
         "pages/margin_calc.py",
+        "pages/openmarket_calc.py",
         "pages/market index.py",
         "pages/milkrun_ppt.py",
         "pages/narajangte.py",
         "pages/naver_ads.py",
         "pages/product_status.py",
-        "pages/production_order.py"
+        "pages/production_order.py",
     ]
-    
+
     col_f1, col_f2 = st.columns([2, 1])
     with col_f1:
         selected_target_files = st.multiselect(
-            "🎯 수정할 타겟 파일 선택 (복수 선택 가능)", 
+            "🎯 수정할 타겟 파일 선택 (복수 선택 가능)",
             options=target_files_options,
-            default=["pages/narajangte.py"]
+            default=[],
         )
     with col_f2:
         uploaded_image = st.file_uploader("🖼️ 참고 이미지 첨부 (선택)", type=["png", "jpg", "jpeg"])
@@ -127,9 +129,12 @@ elif selection == "🤖 AI 시스템 아키텍트":
             st.markdown(msg["content"])
 
     if prompt := st.chat_input("타겟 파일 수정 및 개선 요청 사항을 입력하세요..."):
-        # 선택된 파일 정보를 프롬프트에 자동 주입
-        full_prompt = f"[타겟 파일 목록: {', '.join(selected_target_files)}]\n\n{prompt}"
-        
+        # 선택된 파일이 있을 때만 프롬프트에 자동 주입 (불필요한 GitHub 파일 조회 방지)
+        if selected_target_files:
+            full_prompt = f"[타겟 파일 목록: {', '.join(selected_target_files)}]\n\n{prompt}"
+        else:
+            full_prompt = prompt
+
         st.session_state.messages.append({"role": "user", "content": prompt})
         with st.chat_message("user"):
             st.markdown(prompt)
@@ -152,8 +157,13 @@ elif selection == "🤖 AI 시스템 아키텍트":
         "",
     )
     if last_user_msg:
-        default_pr_task = (
+        target_header = (
             f"[수정 대상 파일: {', '.join(selected_target_files)}]\n\n"
+            if selected_target_files
+            else ""
+        )
+        default_pr_task = (
+            f"{target_header}"
             f"[사용자 요청]\n{last_user_msg}\n\n"
             f"[아키텍트 분석 및 제안]\n{last_ai_msg}"
         )
@@ -180,7 +190,7 @@ elif selection == "🤖 AI 시스템 아키텍트":
             "sheet_data.py",
             "(신규 파일 생성)",
         ]
-        
+
         # 멀티셀렉트에서 첫 번째로 선택된 파일이 있다면 기본값으로 우선 지정
         default_idx = 0
         if selected_target_files and selected_target_files[0] in editable_files:
