@@ -41,6 +41,13 @@ _COLUMN_MAP = {
 # "주소1"은 _COLUMN_MAP["기본주소"]로 이동하여 중복 병합 방지
 _CITY_CANDIDATES = ["City", "city", "도시", "시", "시/군/구"]
 
+# 헤더 행 자동 탐지용 키워드 세트
+_HEADER_KEYWORDS = {
+    k.strip()
+    for vals in _COLUMN_MAP.values()
+    for k in vals
+} | {"배송 주", "배송 도시", "배송 주소 1", "배송 주소 2", "주문상품번호", "주문상태"}
+
 
 def _clean_phone_series(series: pd.Series) -> pd.Series:
     """전화번호 정규화 (+82 제거 및 nan/None/-/공백 청소)."""
@@ -63,7 +70,6 @@ def _join_address_columns(df: pd.DataFrame, col_names: list[str]) -> pd.Series:
         for val in row:
             if not val or val.lower() in ("nan", "none"):
                 continue
-            # 앞선 파트와 완전히 동일하거나 이미 포함된 경우 중복 방지
             if val not in parts:
                 parts.append(val)
         return re.sub(r"\s+", " ", " ".join(parts)).strip()
@@ -71,8 +77,53 @@ def _join_address_columns(df: pd.DataFrame, col_names: list[str]) -> pd.Series:
     return addr_df.apply(_merge_row, axis=1)
 
 
+def _apply_header_and_filter_meta_rows(raw_df: pd.DataFrame) -> pd.DataFrame:
+    """상단 안내문/병합셀이 있는 엑셀(토스 등)에서 실제 헤더 행을 자동 탐지하고
+    '수정 불가' / '수정 가능' 같은 안내 행을 제거합니다.
+    """
+    if raw_df.empty:
+        return raw_df
+
+    best_idx = 0
+    best_score = -1
+    scan_limit = min(15, len(raw_df))
+
+    for i in range(scan_limit):
+        row_vals = [str(v).strip() for v in raw_df.iloc[i].tolist() if pd.notna(v)]
+        score = sum(1 for v in row_vals if v in _HEADER_KEYWORDS)
+        if score > best_score:
+            best_score = score
+            best_idx = i
+
+    if best_score >= 2:
+        headers = [
+            str(v).strip() if pd.notna(v) else f"unnamed_{col_i}"
+            for col_i, v in enumerate(raw_df.iloc[best_idx].tolist())
+        ]
+        df = raw_df.iloc[best_idx + 1:].copy().reset_index(drop=True)
+        df.columns = headers
+    else:
+        headers = [
+            str(v).strip() if pd.notna(v) else f"unnamed_{col_i}"
+            for col_i, v in enumerate(raw_df.iloc[0].tolist())
+        ]
+        df = raw_df.iloc[1:].copy().reset_index(drop=True)
+        df.columns = headers
+
+    # 토스 등 플랫폼의 메타 안내 행('수정 불가', '수정 가능'만 반복되는 행) 제거
+    def _is_meta_row(row) -> bool:
+        vals = [str(v).strip() for v in row.tolist() if pd.notna(v) and str(v).strip() != ""]
+        if not vals:
+            return True
+        meta_count = sum(1 for v in vals if v in ("수정 불가", "수정 가능"))
+        return meta_count >= max(3, len(vals) // 2)
+
+    mask = ~df.apply(_is_meta_row, axis=1)
+    return df.loc[mask].reset_index(drop=True)
+
+
 def _read_excel_maybe_encrypted(file_obj, file_name: str, password: str = "") -> pd.DataFrame:
-    """암호화된 토스 엑셀 발주서를 안전하게 복호화 후 읽습니다.
+    """암호화된 토스 엑셀 발주서를 안전하게 복호화하고 헤더 행을 자동 탐지해 읽습니다.
     복호화에 실패하면 조용히 pd.read_excel()로 넘어가지 않고 ValueError를 발생시킵니다.
     """
     raw_bytes = file_obj.getvalue()
@@ -102,10 +153,18 @@ def _read_excel_maybe_encrypted(file_obj, file_name: str, password: str = "") ->
                     f"'{file_name}' 파일 복호화에 실패했습니다. 비밀번호를 확인해 주세요. ({exc})"
                 ) from exc
             decrypted.seek(0)
-            return pd.read_excel(decrypted, dtype=str, engine="openpyxl")
+            bio = decrypted
+            engine = "openpyxl"
+    else:
+        if file_name.endswith(".xlsx") and raw_bytes[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+            raise ValueError(
+                "암호화된 엑셀 파일을 열기 위해 'msoffcrypto-tool' 패키지가 필요합니다. "
+                "requirements.txt에 msoffcrypto-tool>=5.4.0이 포함되어 있는지 확인해 주세요."
+            )
 
     bio.seek(0)
-    return pd.read_excel(bio, dtype=str, engine=engine)
+    raw_df = pd.read_excel(bio, dtype=str, header=None, engine=engine)
+    return _apply_header_and_filter_meta_rows(raw_df)
 
 
 def _convert_auto(src: pd.DataFrame) -> pd.DataFrame:
@@ -189,12 +248,12 @@ if input_files:
                     except UnicodeDecodeError:
                         uploaded_file.seek(0)
                         src_df = pd.read_csv(uploaded_file, dtype=str, encoding="cp949")
+                    src_df.columns = [str(c).strip() for c in src_df.columns]
                 else:
                     src_df = _read_excel_maybe_encrypted(
                         uploaded_file, lower_name, password=excel_password.strip()
                     )
 
-                src_df.columns = [str(c).strip() for c in src_df.columns]
                 converted_df = _convert_auto(src_df)
                 converted_frames.append(converted_df)
             except Exception as e:
