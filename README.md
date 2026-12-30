@@ -3,20 +3,43 @@
 ## 📁 프로젝트 구조
 
 ```
-yojung_system/
+fairytable/
 │
-├── app.py                  ← 진입점 (메인 라우터)
-├── auth.py                 ← 로그인 인증 모듈
-├── requirements.txt        ← 패키지 목록
+├── app.py                      ← 진입점 (로그인 체크, 사이드바 메뉴, 라우팅, AI 시스템 아키텍트)
+├── auth.py                     ← 로그인 인증 모듈
+├── agent_logic.py              ← Gemini 기반 AI 아키텍트 / GitHub PR 생성 로직
+├── naver_ads_client.py         ← 네이버 검색광고 API 클라이언트 및 도구 정의
+├── sheet_data.py               ← 구글 스프레드시트 공통 로더 (서비스 계정)
+├── requirements.txt            ← 패키지 목록
 │
-└── pages/                  ← 메뉴별 페이지 모듈
-    ├── __init__.py
-    ├── product_status.py   ← 🏷️ 요정비닐 상품 현황
-    ├── milkrun_ppt.py      ← 🚚 밀크런 PPT 변환
-    ├── invoice.py          ← 📦 택배 송장 변환
-    ├── cost_simulator.py   ← 🏭 원가 시뮬레이터
-    ├── market_index.py     ← 📈 시장 지표 분석
-    └── narajangte.py       ← 🏛️ 나라장터 입찰
+├── pages/                      ← 메뉴별 페이지 모듈
+│   ├── product_status.py       ← 🏷️ 상품 실시간 현황
+│   ├── production_order.py     ← 📋 생산 작업 지시서
+│   ├── invoice.py              ← 📦 택배 송장 변환
+│   ├── milkrun_ppt.py          ← 🚚 밀크런 PPT 변환
+│   ├── 밀크런_양식.pptx         ← 밀크런 PPT 변환용 템플릿
+│   ├── cost_simulator.py       ← 🏭 원가 시뮬레이터
+│   ├── margin_calc.py          ← 🛡️ 마진 정밀 시뮬레이터
+│   ├── openmarket_calc.py      ← 🛍️ 오픈마켓 수익 분석
+│   ├── market index.py         ← 📈 시장 지표 분석 (파일명에 공백 포함)
+│   ├── narajangte.py           ← 🏛️ 나라장터 입찰
+│   └── naver_ads.py            ← 📢 네이버 검색광고 관리
+│
+├── scripts/
+│   └── weekly_naver_ad_optimizer.py  ← 주간 네이버 검색광고 자동 최적화 스크립트
+│
+├── tests/
+│   └── smoke_test.py           ← 스모크 테스트 (pytest)
+│
+├── .github/workflows/          ← GitHub Actions
+│   ├── claude.yml              ← Claude Code 연동
+│   ├── gemini-dispatch.yml     ← Gemini CLI 디스패치
+│   ├── gemini-pr-review.yml    ← Gemini 자동 PR 리뷰
+│   ├── weekly_code_check.yml   ← 주간 코드 점검 (ruff + pytest)
+│   └── weekly_naver_ad.yml     ← 주간 네이버 광고 최적화 실행
+│
+└── .devcontainer/
+    └── devcontainer.json       ← 개발 컨테이너 설정 (Python 3.11)
 ```
 
 ## ▶️ 실행 방법
