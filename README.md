@@ -56,24 +56,50 @@ streamlit run app.py
 
 | 파일 | 역할 |
 |------|------|
-| `app.py` | 페이지 설정, 로그인 체크, 사이드바 메뉴, 라우팅만 담당 |
-| `auth.py` | 로그인 UI + 세션 관리만 담당 |
-| `pages/*.py` | 각 메뉴는 `render()` 함수 하나만 외부에 노출 |
+| `app.py` | 페이지 설정, 로그인 체크, 사이드바 메뉴(`MENU_MAP`), 동적 라우팅(`load_page()`), 홈·AI 시스템 아키텍트 화면 |
+| `auth.py` | 로그인 UI + 세션 관리만 담당 (`check_password()`) |
+| `pages/*.py` | 각 메뉴는 **독립 실행형 Streamlit 스크립트**로, 별도의 `render()` 함수 없이 파일 최상위 코드가 곧 화면을 그림 |
+| `agent_logic.py` / `naver_ads_client.py` / `sheet_data.py` | AI 아키텍트, 네이버 광고 API, 구글 시트 로딩 등 공통 로직 |
+
+### 페이지 로딩 방식
+
+- 사이드바에서 메뉴를 선택하면 `app.py`의 `load_page()`가 `MENU_MAP`에 적힌 **파일 이름 문자열**로 `pages/<파일명>` 경로를 만들고, `importlib.util.spec_from_file_location()` → `exec_module()`로 해당 파일을 통째로 실행합니다.
+- 따라서 `pages/__init__.py`나 import 등록 과정은 필요 없습니다.
+- 페이지 파일은 단독 실행도 고려해 최상단에서 `st.set_page_config()`를 `try/except`로 감싸 호출하고(`app.py`에서 이미 호출된 경우 예외 무시), `check_password()`로 인증을 한 번 더 확인합니다.
 
 ## 🛠️ 메뉴 추가 방법
 
 1. `pages/` 아래 새 파일 생성 (예: `pages/new_menu.py`)
-2. `render()` 함수 구현
-3. `pages/__init__.py`에 import 추가
-4. `app.py`의 `MENU_MAP`에 항목 추가
+2. 파일 최상위에 화면 코드를 작성 (아래 템플릿 참고, `render()` 함수 불필요)
+3. `app.py`의 `MENU_MAP`에 `"메뉴 이름": "파일명.py"` 항목 추가
+4. (선택) AI 시스템 아키텍트에서 수정 대상으로 고를 수 있도록 `app.py`의 `target_files_options`, `editable_files` 목록에도 `"pages/new_menu.py"` 추가
 
 ```python
-# app.py MENU_MAP 예시
+# pages/new_menu.py 템플릿
+import streamlit as st
+from auth import check_password
+
+try:
+    st.set_page_config(page_title="새 메뉴", page_icon="🆕", layout="wide")
+except Exception:
+    pass
+
+if not check_password():
+    st.stop()
+
+st.title("🆕 새 메뉴")
+# ... 화면 코드 ...
+```
+
+```python
+# app.py MENU_MAP 예시 (값은 모듈이 아니라 pages/ 기준 파일 이름 문자열)
 MENU_MAP = {
     ...
-    "🆕 새 메뉴": new_menu,
+    "🆕 새 메뉴": "new_menu.py",
 }
 ```
+
+> 💡 파일 이름은 그대로 경로로 쓰이므로 공백이 있어도 동작하지만(예: `market index.py`), 새 파일은 `snake_case`로 만드는 것을 권장합니다.
 
 ## ⚙️ 주요 변경 사항 (v기존 → 분리 버전)
 
