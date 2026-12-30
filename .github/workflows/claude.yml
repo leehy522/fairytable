@@ -35,8 +35,19 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Select model from mention
+        id: select
+        env:
+          BODY: ${{ github.event.comment.body || github.event.issue.body || github.event.issue.title }}
+        run: |
+          if echo "$BODY" | grep -q '@claude-opus'; then
+            echo "model=opus" >> "$GITHUB_OUTPUT"
+          else
+            echo "model=sonnet" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run Claude Code
         uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          claude_args: "--max-turns 20"
+          claude_args: "--model ${{ steps.select.outputs.model }} --max-turns 20"
