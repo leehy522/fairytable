@@ -26,7 +26,6 @@ jobs:
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_CLI_TRUST_WORKSPACE: "true"
-      GEMINI_MODEL: "gemini-3.5-flash-lite"
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout repository
@@ -68,8 +67,14 @@ jobs:
           [현재 요청]
           ${USER_PROMPT}"
 
+          # 호출 키워드에 따른 모델 분기 (@sujin: 기본, @sujin-pro: 상위 Flash)
+          SELECTED_MODEL="gemini-3.5-flash-lite"
+          if echo "$USER_PROMPT" | grep -q '@sujin-pro'; then
+            SELECTED_MODEL="gemini-3.8-flash"
+          fi
+
           # git status 오염 방지를 위해 응답 파일은 /tmp 아래에 저장
-          printf '%s' "$FULL_PROMPT" | gemini -m "$GEMINI_MODEL" --skip-trust > /tmp/response.txt
+          printf '%s' "$FULL_PROMPT" | gemini -m "$SELECTED_MODEL" --skip-trust > /tmp/response.txt
 
           if [ -n "$(git status --porcelain)" ]; then
             BRANCH_NAME="gemini/issue-${ISSUE_NUMBER}-$(date +%s)"
@@ -81,7 +86,7 @@ jobs:
             {
               echo "Ref #${ISSUE_NUMBER}"
               echo ""
-              echo "### 작업 요약"
+              echo "### 작업 요약 (${SELECTED_MODEL})"
               cat /tmp/response.txt
             } > /tmp/pr_body.md
 
@@ -91,7 +96,7 @@ jobs:
               --title "[Gemini] Issue #${ISSUE_NUMBER} 수정 제안" \
               --body-file /tmp/pr_body.md)
 
-            gh issue comment "$ISSUE_NUMBER" --body "요청하신 코드 수정을 완료하고 PR을 생성했습니다: ${PR_URL}"
+            gh issue comment "$ISSUE_NUMBER" --body "요청하신 코드 수정을 완료하고 PR을 생성했습니다(${SELECTED_MODEL}): ${PR_URL}"
           else
             if [ ! -s /tmp/response.txt ]; then
               echo "Gemini 응답이 비어 있습니다."
