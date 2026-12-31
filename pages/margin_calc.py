@@ -8,6 +8,24 @@ import datetime
 import unicodedata
 
 
+# 수익 판정 기준 (롤당 수익, 원)
+MIN_ROLL_PROFIT_GOAL = 20000   # 추천가 산출 및 '정상' 하한
+DEFICIT_RISK_LIMIT = 17000     # 이 미만이면 적자위험
+HIGH_MARGIN_LIMIT = 60000      # 이 초과면 고마진
+DEFECT_RISK_RATE = 1.05        # 불량 리스크 5%
+
+
+def normalize_sku(series):
+    """SKU 키 정규화 공통 함수: NFC, 공백 제거, 소수점 '.0' 제거, 대문자 통일"""
+    return (
+        series.astype(str)
+        .map(lambda x: unicodedata.normalize('NFC', x))
+        .str.replace(r'\.0$', '', regex=True)
+        .str.replace(r'\s+', '', regex=True)
+        .str.upper()
+    )
+
+
 def show_margin_calc():
     st.title("🛡️ 페어리테이블 마진 정밀 시뮬레이터 (V4.2)")
     st.markdown("---")
@@ -25,12 +43,14 @@ def show_margin_calc():
             if pd.isna(v) or v == '':
                 return 0
             s = re.sub(r'[^0-9.]', '', str(v))
-            return pd.to_numeric(s, errors='coerce') if s else 0
+            n = pd.to_numeric(s, errors='coerce') if s else 0
+            return 0 if pd.isna(n) else n
 
         sku_col = next((c for c in df_p.columns if 'SKU' in c.upper()), df_p.columns[0])
-        df_p[sku_col] = df_p[sku_col].astype(str).str.replace(r'\.0$', '', regex=True).str.strip()
+        df_p[sku_col] = normalize_sku(df_p[sku_col])
         m_sku_col = next((c for c in df_m.columns if 'SKU' in c.upper()), df_m.columns[0])
-        df_m[m_sku_col] = df_m[m_sku_col].astype(str).str.replace(r'\.0$', '', regex=True).str.strip()
+        df_m[m_sku_col] = normalize_sku(df_m[m_sku_col])
+        df_c['월'] = df_c['월'].astype(str).str.strip()
 
         # 2. 사이드바 및 월 선택
         st.sidebar.header("⚙️ 시뮬레이션 설정")
@@ -85,26 +105,31 @@ def show_margin_calc():
 
                 roll_weight = garo * dukki * length * 0.0184
                 total_pcs = clean_num(next((row[k] for k in row.index if '롤당' in k and ('수량' in k or '카운팅' in k)), 1))
-                b_per_r = total_pcs / box_pcs if box_pcs > 0 else 1
+                if box_pcs <= 0 or total_pcs <= 0:
+                    raise ValueError("롤당 수량/박스 매수 누락")
+                b_per_r = total_pcs / box_pcs
 
                 # 불량 리스크 5% 반영
-                mfg_cost_raw = ((roll_weight * unit_price) / b_per_r) + box_cost if b_per_r > 0 else 0
-                mfg_cost = round(mfg_cost_raw * 1.05, 0)
+                mfg_cost_raw = ((roll_weight * unit_price) / b_per_r) + box_cost 
+                mfg_cost = round(mfg_cost_raw * DEFECT_RISK_RATE, 0)
 
                 # 추천가 논리 통합 (마진 20% vs 롤당 수익 20,000원)
-                min_roll_profit_goal = 20000
-                rec_p = round(max(mfg_cost / 0.8, mfg_cost + (min_roll_profit_goal / b_per_r)), 0)
+                rec_p = round(max(mfg_cost / 0.8, mfg_cost + (MIN_ROLL_PROFIT_GOAL / b_per_r)), 0)
 
                 unit_profit = applied_p - mfg_cost
                 margin_rate = round((unit_profit / applied_p) * 100, 1) if applied_p > 0 else None
                 roll_profit = unit_profit * b_per_r
 
                 status = "✅ 정상"
-                if roll_profit < 17000:
+                if applied_p <= 0:
+                    status = "❌ 판매가오류"
+                elif unit_profit < 0:
+                    status = "🚨 적자(원가이하)"
+                elif roll_profit < DEFICIT_RISK_LIMIT:
                     status = "🚨 적자위험"
-                elif roll_profit < 20000:
+                elif roll_profit < MIN_ROLL_PROFIT_GOAL:
                     status = "⚠️ 수익주의"
-                elif roll_profit > 60000:
+                elif roll_profit > HIGH_MARGIN_LIMIT:
                     status = "💰 고마진"
 
                 return pd.Series(
@@ -133,7 +158,7 @@ def show_margin_calc():
         df_disp['마진율'] = df_disp['마진율'].apply(lambda x: f"{x:.1f}%" if pd.notna(x) else "-")
 
         def highlight_status(v):
-            if '🚨' in str(v):
+            if '🚨' in str(v) or '❌' in str(v):
                 return 'color: red; font-weight: bold;'
             if '⚠️' in str(v):
                 return 'color: #ffaa00; font-weight: bold;'
@@ -146,7 +171,16 @@ def show_margin_calc():
         buffer = io.BytesIO()
         with pd.ExcelWriter(buffer, engine='xlsxwriter') as writer:
             df_res.to_excel(writer, index=False, sheet_name='분석결과')
-        st.download_button("📥 우선순위 리포트 다운로드", buffer.getvalue(), f"고마진_우선순위_{sel_month}.xlsx")
+        st.download_button("📥 우선순위 리포트 다운로드", buffer.getvalue(), f"고마진_우선순위_{sel_month}.xlsx",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+        # 데이터 오류/판매가 오류 요약 경고
+        n_price_err = int((df_res['방어선'] == "❌ 판매가오류").sum())
+        n_data_err = int((df_res['방어선'] == "오류").sum())
+        if n_price_err:
+            st.warning(f"❌ 판매가 설정 오류 {n_price_err}건: 적용납품가가 0원 이하입니다. SKU 매칭 또는 납품가 시트를 확인하세요.")
+        if n_data_err:
+            st.warning(f"⚠️ 데이터 오류 {n_data_err}건: 롤당 수량/매수 등 필수 값이 누락되었습니다.")
 
     except Exception as e:
         st.error(f"⚠️ 시스템 오류: {e}")
