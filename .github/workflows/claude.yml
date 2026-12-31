@@ -35,6 +35,28 @@ jobs:
         with:
           fetch-depth: 1
 
+      # ... 기존 step들 ...
+
+      - name: Notify Naver Works
+        if: always()
+        env:
+          NAVER_WORKS_CLIENT_ID: ${{ secrets.NAVER_WORKS_CLIENT_ID }}
+          NAVER_WORKS_CLIENT_SECRET: ${{ secrets.NAVER_WORKS_CLIENT_SECRET }}
+          NAVER_WORKS_SERVICE_ACCOUNT: ${{ secrets.NAVER_WORKS_SERVICE_ACCOUNT }}
+          NAVER_WORKS_PRIVATE_KEY: ${{ secrets.NAVER_WORKS_PRIVATE_KEY }}
+          NAVER_WORKS_BOT_ID: ${{ secrets.NAVER_WORKS_BOT_ID }}
+          NAVER_WORKS_USER_ID: ${{ secrets.NAVER_WORKS_USER_ID }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+          JOB_STATUS: ${{ job.status }}
+          TARGET_TITLE: ${{ github.event.issue.title || github.event.pull_request.title || github.ref_name }}
+          TARGET_URL: ${{ github.event.comment.html_url || github.event.issue.html_url || github.event.pull_request.html_url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+        run: |
+          python3 -m pip install -q PyJWT cryptography requests
+          python3 scripts/notify_naver_works.py "[${WORKFLOW_NAME}] ${JOB_STATUS}
+          ${TARGET_TITLE}
+          ${TARGET_URL}"
+
+
       - name: Select model from mention
         id: select
         env:
