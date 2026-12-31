@@ -108,6 +108,33 @@ def _fetch_single_campaign_stat(camp: dict, time_range: str, period_str: str) ->
     }
 
 
+def fetch_campaign_stats(days: int = 7) -> list:
+    """캠페인별 성과를 구조화된 list[dict]로 반환 (오류 시 예외 발생). 자동 최적화 스크립트에서 사용."""
+    campaigns = _naver_ad_request("GET", "/ncc/campaigns")
+    if not campaigns:
+        return []
+
+    end_dt = datetime.date.today() - datetime.timedelta(days=1)
+    start_dt = end_dt - datetime.timedelta(days=max(1, days) - 1)
+    time_range = json.dumps({
+        "since": start_dt.strftime("%Y-%m-%d"),
+        "until": end_dt.strftime("%Y-%m-%d"),
+    })
+    period_str = f"{start_dt} ~ {end_dt}"
+
+    results = []
+    with ThreadPoolExecutor(max_workers=min(10, len(campaigns))) as executor:
+        futures = [
+            executor.submit(_fetch_single_campaign_stat, camp, time_range, period_str)
+            for camp in campaigns
+        ]
+        for future in as_completed(futures):
+            results.append(future.result())
+
+    results.sort(key=lambda x: x["cost_KRW"], reverse=True)
+    return results
+
+
 def naver_get_campaigns_and_stats(days: int = 7) -> str:
     """
     네이버 검색광고의 전체 캠페인 목록과 최근 N일간 핵심 성과(노출수, 클릭수, 광고비, 전환매출, ROAS)를 병렬로 고속 조회합니다.
@@ -115,31 +142,17 @@ def naver_get_campaigns_and_stats(days: int = 7) -> str:
         days: 조회할 최근 일수 (기본값 7일, 어제 하루는 1)
     """
     try:
-        campaigns = _naver_ad_request("GET", "/ncc/campaigns")
-        if not campaigns:
+        results = fetch_campaign_stats(days)
+        if not results:
             return "등록된 네이버 검색광고 캠페인이 없습니다."
-
-        end_dt = datetime.date.today() - datetime.timedelta(days=1)
-        start_dt = end_dt - datetime.timedelta(days=max(1, days) - 1)
-        time_range = json.dumps({
-            "since": start_dt.strftime("%Y-%m-%d"),
-            "until": end_dt.strftime("%Y-%m-%d"),
-        })
-        period_str = f"{start_dt} ~ {end_dt}"
-
-        results = []
-        with ThreadPoolExecutor(max_workers=min(10, len(campaigns))) as executor:
-            futures = [
-                executor.submit(_fetch_single_campaign_stat, camp, time_range, period_str)
-                for camp in campaigns
-            ]
-            for future in as_completed(futures):
-                results.append(future.result())
-
-        results.sort(key=lambda x: x["cost_KRW"], reverse=True)
         return json.dumps(results, ensure_ascii=False)
     except Exception as e:
         return f"네이버 검색광고 캠페인/성과 조회 실패: {e}"
+
+
+def fetch_adgroups(campaign_id: str) -> list:
+    """캠페인 하위 광고그룹 원본 목록 반환 (오류 시 예외 발생)."""
+    return _naver_ad_request("GET", "/ncc/adgroups", params={"nccCampaignId": campaign_id}) or []
 
 
 def naver_get_adgroups_by_campaign(campaign_id: str) -> str:
@@ -210,7 +223,7 @@ def naver_update_campaign_status_and_budget(
             updated = _naver_ad_request(
                 "PUT",
                 f"/ncc/campaigns/{campaign_id}",
-                params={"fields": "budget"},
+                params={"fields": "dailyBudget,useDailyBudget"},
                 body=budget_payload,
             )
             applied_budget = updated.get("budget", updated.get("dailyBudget", budget_int))
