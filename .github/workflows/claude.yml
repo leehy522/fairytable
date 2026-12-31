@@ -40,7 +40,7 @@ jobs:
         env:
           BODY: ${{ github.event.comment.body || github.event.issue.body || github.event.issue.title }}
         run: |
-          if echo "$BODY" | grep -q '@claude-opus'; then
+          if printf '%s\n' "$BODY" | grep -q '@claude-opus'; then
             echo "model=opus" >> "$GITHUB_OUTPUT"
             echo "trigger=@claude-opus" >> "$GITHUB_OUTPUT"
           else
@@ -53,4 +53,7 @@ jobs:
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           trigger_phrase: "${{ steps.select.outputs.trigger }}"
-          claude_args: "--model ${{ steps.select.outputs.model }} --max-turns 20"
+          claude_args: >-
+            --model ${{ steps.select.outputs.model }}
+            --max-turns 20
+            --append-system-prompt "현재 모델이 Sonnet인데 여러 파일이 얽힌 설계 변경이나 해결이 어려운 버그로 판단되면, 무리하게 수정하지 말고 어떤 점이 까다로운지와 함께 'Opus로 재실행을 권장합니다'라고 한국어로 짧게 안내하세요. 자동 호출 방지를 위해 @ 기호는 쓰지 마세요."
