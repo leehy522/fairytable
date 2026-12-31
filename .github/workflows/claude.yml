@@ -42,12 +42,15 @@ jobs:
         run: |
           if echo "$BODY" | grep -q '@claude-opus'; then
             echo "model=opus" >> "$GITHUB_OUTPUT"
+            echo "trigger=@claude-opus" >> "$GITHUB_OUTPUT"
           else
             echo "model=sonnet" >> "$GITHUB_OUTPUT"
+            echo "trigger=@claude" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Run Claude Code
         uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          trigger_phrase: "${{ steps.select.outputs.trigger }}"
           claude_args: "--model ${{ steps.select.outputs.model }} --max-turns 20"
